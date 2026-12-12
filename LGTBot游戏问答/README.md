@@ -15,6 +15,17 @@
 > 到「插件管理 → bot 绑定」，把 **LGTBot游戏问答** 绑到问答 bot、**LGTBot_ElainaBot** 绑到游戏 bot。两者互不可见，block 就伤不到 LGTBot。
 
 未绑定且检测到 LGTBot 也加载时，插件加载会打 WARNING，面板顶部显示红色横幅。
+
+> **新版框架的插件作用域**（`core/plugin/bot_scope.py`）：框架以本插件身份调用代码时
+> （`on_load`、面板路由），`get_plugin_bots()` 会把**所有**插件的绑定滤成「本插件看得见的 bot」。
+> 两边分开绑时，拿到的 LGTBot 列表是 `[游戏bot] ∩ {问答bot} = []` —— 空列表恰恰说明分开了。
+> 1.10.5 及以前把它当成「LGTBot 没绑」，正确部署反而一直亮红横幅，1.10.6 修正
+> （`app/conflict.py` 的 `may_share_bot`，判定表见其 docstring，用例在 `tests/test_conflict.py`）。
+>
+> 判定**不绕开作用域**：框架过滤是有意的，插件不该看到别的 bot 的 appid；
+> 而判断冲突只需要「有没有交集」，过滤后的视图正好就是交集。
+> 唯一分不清的是 `plugin_bots.yaml` 被手改成 `LGTBot_ElainaBot: []`（框架语义 = 不限）——
+> 面板保存只写非空列表，不会产生这种数据。
 不想绑定就把触发方式改成 `prefix`（只有 `/问 xxx` 才命中并拦截）。
 
 ---
