@@ -68,13 +68,14 @@ def index(current: dict, *, refresh: bool = False) -> dict:
     root = _games_root(current)
     if root is None:
         return {}
-    key = (root['abs'], _signature(root))
+    # 显示路径也进缓存键：它取决于 root 配置（会不会跟适配层路径重名），配置一变就该重建，不能接着发旧写法的路径
+    key = (root['abs'], root['display'], _signature(root))
     with _lock:
         if not refresh and key == _cache_key and _cache:
             return dict(_cache)
     limit = int(current.get('file_max_bytes') or 400000)
     result = {}
-    for name, _mtime, _size in key[1]:
+    for name, _mtime, _size in key[2]:
         folder = os.path.join(root['abs'], name)
         source = os.path.join(folder, 'mygame.cc')
         try:
@@ -86,7 +87,8 @@ def index(current: dict, *, refresh: bool = False) -> dict:
             'name': _parse_prop(text, 'name_') or name,
             'desc': _parse_prop(text, 'description_')[:300],
             'has_rule': os.path.isfile(os.path.join(folder, 'rule.md')),
-            'path': f'{root["path"]}/{name}',
+            # 显示路径（games/x），不是存储路径（lgtbot/games/x）
+            'path': f'{root["display"]}/{name}',
         }
     with _lock:
         _cache, _cache_key = result, key

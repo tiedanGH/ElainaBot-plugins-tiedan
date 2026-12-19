@@ -37,6 +37,80 @@ class SandboxError(ValueError):
     """路径越界、类型不允许或目标不存在。消息可直接回灌给模型。"""
 
 
+# ==================== 给模型看的路径 ====================
+# 两套路径：
+#   存储路径  相对 LGTBot 插件目录，root 配置、realpath 校验都用它：lgtbot/games/x/mygame.cc
+#   显示路径  模型看到、回答里引用的：games/x/mygame.cc
+#
+# 上游 LGTBot 仓库在适配层里是 git submodule，目录名 lgtbot。去掉这层前缀后，
+# games/… bot_core/… 正是上游仓库里的真实路径，玩家拿去对照 GitHub 也找得到；
+# lgtbot/ 只是我们这边的部署细节。适配层自己的 mod/、README.md 本来就没有这层，不变。
+#
+# 为什么在工具层改而不是在提示词里叫模型「引用时去掉 lgtbot/」：模型照抄工具返回的
+# 路径，结果里处处是 lgtbot/ 它就会写 lgtbot/；而且工具入参还得带前缀，等于要它
+# 调工具一套写法、写回答另一套写法，迟早拿去掉前缀的路径调 read_file 撞墙。
+# 在这里统一换掉，模型从头到尾只见过一种写法。
+#
+# 唯一的冲突：上游 lgtbot/README.md 去前缀后会跟适配层自己的 README.md 重名，
+# 这种「会撞上适配层路径」的就保留前缀（见 _display_of）。
+UPSTREAM_PREFIX = 'lgtbot/'
+
+
+def _norm(path: str) -> str:
+    return str(path or '').strip().replace('\\', '/').strip('/')
+
+
+def _adapter_paths(current: dict) -> list[str]:
+    """适配层一侧（不在 lgtbot/ 下）的 root 路径。
+
+    取**全部**配置的 root、不管启用与否：显示路径要稳定，不能因为面板上关掉了
+    适配层 README，上游 README 在模型眼里就从 lgtbot/README.md 变成 README.md。
+    """
+    result = []
+    for item in current.get('roots') or []:
+        path = _norm(item.get('path'))
+        if path and not path.startswith(UPSTREAM_PREFIX) and path != UPSTREAM_PREFIX.rstrip('/'):
+            result.append(path)
+    return result
+
+
+def _overlap(a: str, b: str) -> bool:
+    """两个相对路径在「路径段」上是否一个包含另一个（含相等），大小写不敏感。"""
+    left, right = a.casefold().split('/'), b.casefold().split('/')
+    size = min(len(left), len(right))
+    return left[:size] == right[:size]
+
+
+def _display_of(relative: str, adapter_paths: list[str]) -> str:
+    """存储路径 → 显示路径。去前缀会撞上适配层路径的（两份 README.md）保留原样。"""
+    if not relative.startswith(UPSTREAM_PREFIX):
+        return relative
+    short = relative[len(UPSTREAM_PREFIX):]
+    if not short or any(_overlap(short, other) for other in adapter_paths):
+        return relative
+    return short
+
+
+def _to_storage(path: str, adapter_paths: list[str]) -> str:
+    """显示路径 → 存储路径，即 _display_of 的逆。
+
+    带 lgtbot/ 前缀的老写法原样接受：上下文库里存着的历史回答都是这么写的，
+    模型照着历史去调工具不能撞墙。
+
+    只做字符串变换，不碰文件系统 —— 安全校验（黑名单、realpath 落在 root 内）
+    全部照旧作用在变换后的存储路径上，``games/../../data`` 这类照样被拒。
+    """
+    if path.startswith(UPSTREAM_PREFIX):
+        return path
+    candidate = UPSTREAM_PREFIX + path
+    return candidate if _display_of(candidate, adapter_paths) == path else path
+
+
+def display_path(current: dict, relative: str) -> str:
+    """存储路径 → 显示路径（给 games 索引这类自己拼路径的地方用）。"""
+    return _display_of(_norm(relative), _adapter_paths(current))
+
+
 # ==================== 根解析 ====================
 
 
@@ -53,11 +127,12 @@ def base_dir(current: dict) -> str:
 def roots(current: dict) -> list[dict]:
     """启用且真实存在的根。不存在的根静默跳过（子模块没 checkout 时优雅降级）。"""
     base = base_dir(current)
+    adapter = _adapter_paths(current)
     result = []
     for item in current.get('roots') or []:
         if not item.get('enabled'):
             continue
-        relative = str(item.get('path') or '').strip().strip('/\\')
+        relative = _norm(item.get('path'))
         if not relative or _has_denied_part(relative):
             continue
         target = os.path.realpath(os.path.join(base, relative))
@@ -66,7 +141,8 @@ def roots(current: dict) -> list[dict]:
         result.append({
             'id': str(item.get('id') or relative),
             'label': str(item.get('label') or relative),
-            'path': relative.replace(os.sep, '/'),
+            'path': relative,                          # 存储路径：配置、校验用
+            'display': _display_of(relative, adapter),  # 显示路径：给模型看
             'abs': target,
             'is_file': os.path.isfile(target),
         })
@@ -118,25 +194,33 @@ def is_text_file(name: str) -> bool:
 
 
 def relative_of(current: dict, absolute: str) -> str:
-    """绝对路径 → 给模型看的相对路径（始终用 /，避免 Windows 反斜杠混进回答）。"""
-    return os.path.relpath(absolute, base_dir(current)).replace(os.sep, '/')
+    """绝对路径 → 给模型看的**显示路径**（始终用 /，避免 Windows 反斜杠混进回答）。
+
+    上游源码去掉 lgtbot/ 前缀，见文件顶部「给模型看的路径」。所有工具结果里的路径
+    都从这里出，所以模型从头到尾只见过一种写法。
+    """
+    storage = os.path.relpath(absolute, base_dir(current)).replace(os.sep, '/')
+    return _display_of(storage, _adapter_paths(current))
 
 
 def resolve(current: dict, path: str, *, must_be_file: bool = False) -> str:
     """把模型给的相对路径解析成经过校验的绝对路径。
 
+    显示路径（games/…）与老的存储路径（lgtbot/games/…）都接受，先换成存储路径再校验。
     校验顺序：非空 → 无黑名单目录 → realpath 落在某个启用根内 → 存在 →
     （可选）是文件且后缀在白名单。任何一步不过直接抛 SandboxError。
+    报错里回显的是模型自己传的写法，它才看得懂错在哪。
     """
     relative = str(path or '').strip().replace('\\', '/').lstrip('/')
     if not relative or relative in ('.', './'):
         raise SandboxError('缺少 path')
-    if _has_denied_part(relative):
+    storage = _to_storage(relative, _adapter_paths(current))
+    if _has_denied_part(storage):
         raise SandboxError(f'该目录不可访问: {relative}')
     available = roots(current)
     if not available:
         raise SandboxError('LGTBot 源码目录不可用，请在面板检查「源码目录」配置')
-    target = os.path.realpath(os.path.join(base_dir(current), relative))
+    target = os.path.realpath(os.path.join(base_dir(current), storage))
     for root in available:
         if target == root['abs'] or (not root['is_file'] and _inside(root['abs'], target)):
             break
@@ -161,9 +245,12 @@ def resolve_scope(current: dict, scope: str) -> list[dict]:
     for root in available:
         if text.casefold() in (root['id'].casefold(), root['path'].casefold()):
             return [root]
+    # 显示路径（games/x、games）走下面的 resolve：它认两种写法，搜的是同一批文件
     target = resolve(current, text)
+    storage = os.path.relpath(target, base_dir(current)).replace(os.sep, '/')
     return [{
-        'id': text, 'label': text, 'path': relative_of(current, target),
+        'id': text, 'label': text, 'path': storage,
+        'display': relative_of(current, target),
         'abs': target, 'is_file': os.path.isfile(target),
     }]
 

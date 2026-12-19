@@ -299,7 +299,8 @@ def answer_with(question: str, fake_ask, event=None, *, index=None, **central_ov
     central_attrs = dict(ask=fake_ask, available=lambda: True,
                          moderate_input=passed, moderate_output=passed)
     central_attrs.update(central_overrides)
-    roots = [{'id': 'games', 'path': 'lgtbot/games', 'label': 'g'}]
+    # 与 sandbox.roots() 的返回结构一致：path 是存储路径，display 是给模型看的
+    roots = [{'id': 'games', 'path': 'lgtbot/games', 'display': 'games', 'label': 'g'}]
     with patched(central, **central_attrs), \
             patched(sandbox, roots=lambda current: roots), \
             patched(games, index=(lambda current, refresh=False: index) if index is not None

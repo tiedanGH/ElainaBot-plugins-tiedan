@@ -38,7 +38,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 游戏问答',
     'author': '铁蛋',
     'description': '@机器人提问 LGTBot 游戏规则与结算，AI 现场检索源码后作答',
-    'version': '1.10.6',
+    'version': '1.10.7',
     'license': 'MIT',
 }
 
@@ -353,7 +353,7 @@ def _leaked_tool_xml(answer: str) -> bool:
 # 拿它们当「查过代码」的依据是不够的。
 _CONTENT_TOOLS = {'read_game_rule', 'read_game_source', 'read_file', 'search_code'}
 
-# 形如 mygame.cc:120 / lgtbot/games/x/achievements.h:10-24 的出处标注
+# 形如 mygame.cc:120 / games/x/achievements.h:10-24 的出处标注
 _CITATION_RE = re.compile(
     r'([\w./\-]+\.(?:cc|cpp|cxx|c|h|hpp|hxx|inl|md|py|cmake|txt|json|ya?ml|sh|js|ts))'
     r'\s*[:：]\s*\d+',
@@ -1178,9 +1178,12 @@ def _scope_hint(current: dict) -> str:
     items = sandbox.roots(current)
     if not items:
         return ''
-    lines = '\n'.join(f'- {item["path"]}（{item["label"]}）' for item in items)
+    # 列的是显示路径（games/…），与工具返回的写法一致 —— 这里写存储路径（lgtbot/games）
+    # 的话，模型会以为两种都要用，引用出处时又带回 lgtbot/ 前缀
+    lines = '\n'.join(f'- {item["display"]}（{item["label"]}）' for item in items)
     return (
-        '【可检索范围】所有 path 都相对 LGTBot 插件目录，超出这些范围的路径一律会被拒绝：\n'
+        '【可检索范围】超出这些范围的路径一律会被拒绝。'
+        '工具入参和回答里的出处都照抄工具返回的路径写法：\n'
         f'{lines}'
     )
 

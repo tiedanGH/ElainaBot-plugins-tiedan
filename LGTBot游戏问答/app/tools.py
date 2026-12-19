@@ -106,7 +106,7 @@ TOOLS_SCHEMA = [
                     'scope': {
                         'type': 'string',
                         'description': (
-                            '可选，限定范围。可填 list_games 返回的 path（如 lgtbot/games/move_chess）'
+                            '可选，限定范围。可填 list_games 返回的 path（如 games/move_chess）'
                             '或范围 id（games / bot_core / game_framework / utility / bridge）。'
                             '留空搜全部，慢且噪声大，建议先缩范围。'
                         ),
@@ -135,7 +135,7 @@ TOOLS_SCHEMA = [
                 'properties': {
                     'path': {
                         'type': 'string',
-                        'description': '相对路径，如 lgtbot/games/move_chess/mygame.cc。',
+                        'description': '照抄其他工具返回的 path，如 games/move_chess/mygame.cc、mod/dispatcher.py。',
                     },
                     'start_line': {'type': 'integer', 'description': '起始行号，从 1 开始，默认 1。'},
                     'line_count': {'type': 'integer', 'description': '读取行数，默认取配置上限。'},
@@ -155,7 +155,7 @@ TOOLS_SCHEMA = [
                 'properties': {
                     'path': {
                         'type': 'string',
-                        'description': '相对路径，如 lgtbot/games/move_chess。',
+                        'description': '照抄其他工具返回的 path，如 games/move_chess。',
                     },
                 },
                 'required': ['path'],
@@ -490,7 +490,9 @@ def _where_else(current: dict, needle: str, case_sensitive: bool, pattern: str) 
         return []
     if not roots or roots[0]['is_file']:
         return []
-    prefix = roots[0]['path'] + '/'
+    # 前缀和下面每个文件都走 relative_of，保证同一种写法 —— 拿配置里的存储路径
+    # （lgtbot/games/）去比显示路径（games/x/…），一个都对不上，这里会静默返回空。
+    prefix = sandbox.relative_of(current, roots[0]['abs']) + '/'
     counts: dict[str, int] = {}
     for absolute in sandbox.iter_files(current, roots, pattern):
         relative = sandbox.relative_of(current, absolute)

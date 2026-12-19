@@ -724,16 +724,42 @@ DSML 那种最难缠：标签名前面夹着管道包裹的命名空间，`<` �
 
 默认的可检索范围：
 
-| id               | 路径                      | 内容                       | 默认 |
-|------------------|-------------------------|--------------------------|----|
-| `games`          | `lgtbot/games`          | 全部游戏源码                   | ✅  |
-| `bot_core`       | `lgtbot/bot_core`       | 引擎核心                     | ✅  |
-| `game_framework` | `lgtbot/game_framework` | 游戏框架                     | ✅  |
-| `utility`        | `lgtbot/utility`        | 通用工具                     | ✅  |
-| `lgtbot_readme`  | `lgtbot/README.md`      | **上游 LGTBot 仓库的 README** | ✅  |
-| `bridge`         | `mod`                   | 桥接层 Python               | ✅  |
-| `readme`         | `README.md`             | 适配层 README               | ✅  |
-| `deploy`         | `DEPLOY.md`             | 部署文档                     | ❌  |
+| id               | 路径（配置）                  | 模型看到的路径            | 内容                       | 默认 |
+|------------------|-------------------------|--------------------|--------------------------|----|
+| `games`          | `lgtbot/games`          | `games`            | 全部游戏源码                   | ✅  |
+| `bot_core`       | `lgtbot/bot_core`       | `bot_core`         | 引擎核心                     | ✅  |
+| `game_framework` | `lgtbot/game_framework` | `game_framework`   | 游戏框架                     | ✅  |
+| `utility`        | `lgtbot/utility`        | `utility`          | 通用工具                     | ✅  |
+| `lgtbot_readme`  | `lgtbot/README.md`      | `lgtbot/README.md` | **上游 LGTBot 仓库的 README** | ✅  |
+| `bridge`         | `mod`                   | `mod`              | 桥接层 Python               | ✅  |
+| `readme`         | `README.md`             | `README.md`        | 适配层 README               | ✅  |
+| `deploy`         | `DEPLOY.md`             | `DEPLOY.md`        | 部署文档                     | ❌  |
+
+#### 模型看到的路径：上游源码不带 `lgtbot/`
+
+回答里的出处写成 `games/mist_express/mygame.cc:831-832`，而不是 `lgtbot/games/…`：
+这正是上游仓库里的真实路径，玩家拿去对照 GitHub 也找得到；`lgtbot/` 只是 submodule
+在我们这边的目录名，是部署细节。适配层自己的 `mod/`、`README.md` 本来就没有这层，不变。
+
+**改在工具层（`app/sandbox.py`），提示词只换了示例**。只靠提示词叫模型「引用时去掉
+`lgtbot/`」行不通：模型照抄工具返回的路径，结果里处处是 `lgtbot/` 它就会写 `lgtbot/`；
+而且工具入参还得带前缀，等于要它调工具一套写法、写回答另一套写法，迟早拿去掉前缀的
+路径去调 `read_file` 撞墙。现在两套路径分开：
+
+| | 写法 | 谁用 |
+|---|---|---|
+| 存储路径 | `lgtbot/games/x/mygame.cc`（相对 LGTBot 插件目录） | root 配置、realpath 校验 |
+| 显示路径 | `games/x/mygame.cc` | 所有工具结果、提示词里的可检索范围、模型的回答 |
+
+- 出口只有 `relative_of` 一处，所有工具都从它拿路径；游戏索引自己拼路径，用的也是 root 的显示路径。
+- 入口 `resolve` 两种写法都认：上下文库里存着的历史回答还是 `lgtbot/…`，模型照着调工具不能撞墙。
+  变换只是字符串层面的，黑名单、realpath 落在 root 内这些校验照旧作用在换算后的存储路径上，
+  `games/../../data/config.yaml` 照样被拒。
+- 唯一的例外：上游 `lgtbot/README.md` 去前缀会跟适配层自己的 `README.md` 重名，
+  这种「会撞上适配层路径」的保留前缀。判断依据是**全部**配置的 root（停用的也算），
+  显示路径不随面板开关漂移。自建 root 同样适用，比如加 `lgtbot/docs` 就显示为 `docs`。
+
+用例在 `tests/test_paths.py`，搭了个迷你插件目录真走一遍沙箱与六个工具。
 
 上游 README 讲的是引擎定位、游戏总览、玩法约定，回答「LGTBot 是什么」「有哪些游戏类型」
 这类问题比适配层 README 更权威（适配层只讲怎么接到 QQ 框架）。
