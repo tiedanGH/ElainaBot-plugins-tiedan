@@ -44,6 +44,10 @@ DEFAULTS = {
     'compile_url': '',           # 编译 API 地址, 留空 = 自动指向本机框架端口
     'compile_key': '',           # 编译 API token (LGTBot 面板「引擎编译」页复制)
     'compile_timeout': 180,      # 等待编译响应的秒数, 超时自动发送取消请求
+    # ---- @全体 宣传 (/announce; 接口地址与 token 沿用上面编译接口的) ----
+    'at_all_enabled': False,
+    'at_all_group': '',          # 发送群 openid (只有一个)
+    'at_all_gap_days': 1,        # 最少隔几天发一次, 1 = 每天都能发 (QQ 本身每群每天限 1 次)
     # ---- 失败报告页 (审核未通过 / 编译失败渲染成静态 HTML 落到 data/reports) ----
     'report_base_url': '',       # 反代到 data/reports 的外部地址前缀, 留空 = 不生成报告
     # ---- 模型选择 (取自中央 AI LLM 模块, 本插件不存地址与密钥) ----
@@ -76,6 +80,9 @@ _COMMENTS = {
     'compile_url': '编译 API 地址, 留空 = 自动指向本机框架端口',
     'compile_key': '编译 API token (LGTBot 面板「引擎编译」页复制)',
     'compile_timeout': '等待编译响应的秒数, 超时自动取消编译',
+    'at_all_enabled': '是否开放 /announce (每个游戏一次 @全体 宣传)',
+    'at_all_group': '@全体 发到哪个群 (群 openid, 只能填一个); 机器人须是该群管理员, 且该群开了主动消息',
+    'at_all_gap_days': '@全体 最少隔几天发一次, 1 = 每天都能发',
     'report_base_url': '审核未通过/编译失败报告页的外部地址前缀 (由站点反代到本插件 data/reports 目录), 如 https://example.com/lgtbot-report/; 留空 = 不生成报告页',
     'provider_id': '审核使用的接口 id (来自中央 AI LLM 模块), 留空 = 中央自动选择',
     'model': '审核使用的模型 (来自中央 AI LLM 模块), 留空 = 中央自动选择',
@@ -91,9 +98,9 @@ _lock = threading.Lock()
 _cache: dict | None = None
 
 _INT_FIELDS = ('max_archive_mb', 'max_uncompressed_mb', 'max_files',
-               'text_budget', 'download_timeout', 'compile_timeout')
+               'text_budget', 'download_timeout', 'compile_timeout', 'at_all_gap_days')
 _BOOL_FIELDS = ('enabled', 'keep_replaced_backup', 'keep_archive', 'review_enabled',
-                'echo_review', 'compile_enabled')
+                'echo_review', 'compile_enabled', 'at_all_enabled')
 _LIST_FIELDS = ('allowed_groups', 'notify_users', 'required_files')
 # 密钥语义字段: 面板提交空串 = 不修改, null = 清除
 _SECRET_FIELDS = ('compile_key',)

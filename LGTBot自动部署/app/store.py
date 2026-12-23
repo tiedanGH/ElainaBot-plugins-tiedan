@@ -2,6 +2,10 @@
 
     data/
     ├── config.yaml              插件配置
+    ├── permissions.json         目录绑定 (谁能更新哪个游戏目录)
+    ├── at_all.json              每个游戏那一次 @全体 用没用 (见 announce.py)
+    ├── at_all_log.json          @全体 的预约与发送记录 (面板「@全体」页)
+    ├── at_all_templates.json    @全体 模板; 没有这个文件就用默认的 (templates.DEFAULTS)
     ├── records.jsonl            审核记录 (一行一条, 便于追加与轮转)
     ├── reviews/<记录号>.md      模型的完整回复 (群里不输出, 只在此留档)
     ├── archives/<记录号>_x.zip  原压缩包留档 (keep_archive 开启时)
@@ -11,6 +15,9 @@
     ├── pending/<记录号>/<名称>     编译临时失败时从 games/ 撤下的新代码, 等 /compile 换回去
     ├── diagnostics/<记录号>.json  未能定位到文件时的原始消息载荷
     └── reports/<记录号>-<随机串>.html  审核未通过/编译失败的报告页 (见 report.py)
+
+审核记录不限条数, 只留最近 KEEP_DAYS 天; 到期由 prune_records / prune_files 连同上面各目录里
+同样到期的留档一起删 (flow._rotate 加载时与每天各跑一次)。
 """
 
 from __future__ import annotations
@@ -18,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import time
 
@@ -25,6 +33,9 @@ from .config import DATA_DIR
 
 RECORDS_FILE = os.path.join(DATA_DIR, 'records.jsonl')
 PERMS_FILE = os.path.join(DATA_DIR, 'permissions.json')
+AT_ALL_FILE = os.path.join(DATA_DIR, 'at_all.json')
+AT_ALL_LOG_FILE = os.path.join(DATA_DIR, 'at_all_log.json')
+TEMPLATES_FILE = os.path.join(DATA_DIR, 'at_all_templates.json')
 REVIEWS_DIR = os.path.join(DATA_DIR, 'reviews')
 ARCHIVES_DIR = os.path.join(DATA_DIR, 'archives')
 STAGING_DIR = os.path.join(DATA_DIR, 'staging')
@@ -34,8 +45,9 @@ DIAG_DIR = os.path.join(DATA_DIR, 'diagnostics')
 # 唯一一个会被 Web 服务器直接对外提供的目录 (站点侧反代), 文件名带随机串防枚举
 REPORTS_DIR = os.path.join(DATA_DIR, 'reports')
 
-_MAX_RECORDS = 1000              # 超过后按时间裁剪 (保留最近的)
+KEEP_DAYS = 90                   # 审核记录与各种留档保留多久
 _SAFE_NAME = '-_.'
+PROPS_FILE = 'mygame.cc'         # 游戏名 / 简介写在这个文件里
 
 
 def init():
@@ -60,36 +72,18 @@ def safe_filename(name: str) -> str:
 
 def add_record(record: dict) -> dict:
     init()
-    try:
-        with open(RECORDS_FILE, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False, default=str) + '\n')
-    except OSError:
-        return record
-    _trim_records()
+    with contextlib.suppress(OSError), open(RECORDS_FILE, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(record, ensure_ascii=False, default=str) + '\n')
     return record
 
 
-def _trim_records():
-    try:
-        with open(RECORDS_FILE, encoding='utf-8') as f:
-            lines = f.readlines()
-    except OSError:
-        return
-    if len(lines) <= _MAX_RECORDS:
-        return
-    tmp = RECORDS_FILE + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        f.writelines(lines[-_MAX_RECORDS:])
-    os.replace(tmp, RECORDS_FILE)
-
-
-def list_records(limit: int = 200) -> list:
-    """倒序返回最近的记录 (不含模型原文, 原文用 get_review_text 单独取)。"""
+def list_records(limit: int = 0) -> list:
+    """倒序返回记录 (不含模型原文, 原文用 get_review_text 单独取); ``limit`` 只取最近几条, 0 = 全部。"""
     if not os.path.isfile(RECORDS_FILE):
         return []
     try:
         with open(RECORDS_FILE, encoding='utf-8') as f:
-            lines = f.readlines()[-max(1, limit):]
+            lines = f.readlines()[-max(0, limit):]
     except OSError:
         return []
     out = []
@@ -113,9 +107,14 @@ def find_by_sha(sha: str, exclude_id: str = '', accept=None) -> dict | None:
     """
     if not sha:
         return None
-    return next((r for r in list_records(_MAX_RECORDS)
+    return next((r for r in list_records()
                  if r.get('sha256') == sha and r.get('id') != exclude_id
                  and (accept is None or accept(r))), None)
+
+
+def landed(r: dict, game: str) -> bool:
+    """这条记录是不是动过这个游戏目录的 (部署成功, 或事后的重新编译)。"""
+    return r.get('stage') in ('deployed', 'recompile') and (r.get('folder') or r.get('deploy_name') or '') == game
 
 
 def last_game_record(game: str) -> dict | None:
@@ -127,14 +126,21 @@ def last_game_record(game: str) -> dict | None:
     game = str(game or '').strip()
     if not game:
         return None
-    for r in list_records(_MAX_RECORDS):
-        if r.get('stage') in ('deployed', 'recompile')                 and (r.get('folder') or r.get('deploy_name') or '') == game:
+    return next((r for r in list_records() if landed(r, game)), None)
+
+
+def props_record(game: str, records: list | None = None) -> dict | None:
+    """服务器上这份 mygame.cc 是哪次上传写的 (编译没过、代码已经撤下来的不算; 单文件更新了别的
+    文件也不算)。没有记录 = 上游自带 / 管理员手放, 或那条记录过期删了。"""
+    for r in list_records() if records is None else records:
+        if landed(r, game) and not (r.get('rollback') or {}).get('ok') and (
+                r.get('mode') != 'file' or str(r.get('filename') or '').lower() == PROPS_FILE):
             return r
     return None
 
 
 def get_record(rid: str) -> dict | None:
-    return next((r for r in list_records(_MAX_RECORDS) if r.get('id') == rid), None)
+    return next((r for r in list_records() if r.get('id') == rid), None)
 
 
 def delete_record(rid: str, with_files: bool = True) -> dict:
@@ -204,13 +210,101 @@ def delete_record(rid: str, with_files: bool = True) -> dict:
 
 def clear_records() -> int:
     """清空记录索引 (reviews/archives 里的留档文件保留, 可在文件页单独删)。"""
-    n = len(list_records(_MAX_RECORDS))
+    n = len(list_records())
     try:
         if os.path.isfile(RECORDS_FILE):
             os.remove(RECORDS_FILE)
     except OSError:
         return 0
     return n
+
+
+# ==================== 到期清理 ====================
+# 到没到期一律看名字里的时间 (记录号开头、备份名结尾都是 20260730-143210 这种), 不看文件的
+# 修改时间: 备份是整个目录挪进来的, 里面文件的时间还是当年写的, 会把刚备份的也当成过期。
+
+_STAMP = r'\d{8}-\d{6}'
+_RID_RE = re.compile(rf'({_STAMP})-[0-9a-f]{{4}}')
+_BACKUP_RE = re.compile(rf'.*\.({_STAMP})(?:-\d+)?$')
+
+
+def _cutoff() -> str:
+    return time.strftime('%Y%m%d-%H%M%S', time.localtime(time.time() - KEEP_DAYS * 86400))
+
+
+def prune_records() -> tuple[int, set]:
+    """删掉过期的审核记录, 返回 (删了几条, 过期了但留着的记录号)。
+
+    只有一种过期了也留: 关闭审核时上传、之后没再审过的那条 —— 服务器上那份内容至今没人看过,
+    全靠它认出来 (announce 不许拿没审过的内容去 @全体), 删了就跟上游自带的老游戏分不清了。
+    """
+    records, cutoff = list_records(), _cutoff()
+    old = {r['id'] for r in records if (m := _RID_RE.match(str(r.get('id') or ''))) and m[1] < cutoff}
+    keep = {r['id'] for r in records if r.get('id') in old and r.get('verdict') == 'skip'
+            and props_record(r.get('folder') or r.get('deploy_name') or '', records) is r}
+    drop = old - keep
+    if drop:
+        with open(RECORDS_FILE, encoding='utf-8') as f:
+            lines = [s for s in f if s.strip() and _line_id(s) not in drop]
+        tmp = RECORDS_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.writelines(lines)
+        os.replace(tmp, RECORDS_FILE)
+    return len(drop), keep
+
+
+def _line_id(line: str) -> str:
+    try:
+        return str(json.loads(line).get('id') or '')
+    except json.JSONDecodeError:
+        return ''                       # 坏行原样保留, 不在清理时顺手丢数据
+
+
+def prune_files(keep: set = frozenset()) -> int:
+    """删掉过期的留档: 审核留档、原压缩包、报告页、诊断、暂存、备份。返回删了几份。
+
+    按名字扫目录, 不靠记录里登记的路径 —— 记录早被单独删掉、留档却还在的也一并收走。
+    ``keep`` 是 prune_records 说要留的记录号。
+    """
+    cutoff, n = _cutoff(), 0
+    for root in (REVIEWS_DIR, ARCHIVES_DIR, REPORTS_DIR, DIAG_DIR, PENDING_DIR, STAGING_DIR):
+        for name in _names(root):
+            m = _RID_RE.match(name)
+            if m and m[1] < cutoff and m[0] not in keep:
+                n += _remove(os.path.join(root, name))
+    return n + _prune_backups(BACKUPS_DIR, cutoff)
+
+
+def _prune_backups(folder: str, cutoff: str) -> int:
+    """名字带时间戳的是一份备份 (<目录>.<时间戳>/ 或 <文件>.<时间戳>); 不带的是分组目录
+    (单文件备份的 backups/<文件夹>/、旧版的 backups/lgtbot/), 往里找, 掏空了就收掉。"""
+    n = 0
+    for name in _names(folder):
+        full, m = os.path.join(folder, name), _BACKUP_RE.match(name)
+        if m:
+            n += _remove(full) if m[1] < cutoff else 0
+        elif os.path.isdir(full):
+            n += _prune_backups(full, cutoff)
+            if not _names(full):
+                with contextlib.suppress(OSError):
+                    os.rmdir(full)
+    return n
+
+
+def _names(folder: str) -> list:
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
+
+
+def _remove(full: str) -> int:
+    if os.path.isdir(full):
+        shutil.rmtree(full, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            os.remove(full)
+    return int(not os.path.exists(full))
 
 
 # ==================== 留档文件 ====================
@@ -279,61 +373,170 @@ def append_review_text(rid: str, text: str):
         pass
 
 
+def _load_json(path: str, kind: type = dict):
+    """读一个顶层是 ``kind`` 的 json; 没有、读不出来或不是这种都当空的。"""
+    if not os.path.isfile(path):
+        return kind()
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, kind) else kind()
+    except (OSError, json.JSONDecodeError):
+        return kind()
+
+
+def _save_json(path: str, data):
+    init()
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+    os.replace(tmp, path)
+
+
 # ==================== 目录更新权限 ====================
 # permissions.json: {folder: {user_id, username, time}} — 新游戏上传成功时自动
 # 绑定上传者, 此后仅绑定用户可更新该目录 (force 除外); 面板可增删改。
+# 认人只看 user_id。昵称每条绑定都存一份, 但一个人只有一个: 写的时候他名下的一起改
+# (_unify_name), 以前各存各的、对不上的, 显示时取最近那条的 (_latest_name)。
 
 def _load_perms() -> dict:
-    if not os.path.isfile(PERMS_FILE):
-        return {}
-    try:
-        with open(PERMS_FILE, encoding='utf-8') as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return {k: v for k, v in _load_json(PERMS_FILE).items() if isinstance(v, dict)}
 
 
-def _save_perms(data: dict):
-    init()
-    tmp = PERMS_FILE + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, PERMS_FILE)
+def _latest_name(data: dict, user_id: str) -> str:
+    named = [v for v in data.values() if v.get('user_id') == user_id and v.get('username')]
+    return max(named, key=lambda v: str(v.get('time') or ''))['username'] if named else ''
+
+
+def _unify_name(data: dict, user_id: str, username: str) -> bool:
+    """这个人名下的绑定都改成这个昵称, 返回有没有改到。"""
+    stale = [v for v in data.values() if v.get('user_id') == user_id and v.get('username') != username]
+    for v in stale:
+        v['username'] = username
+    return bool(stale)
 
 
 def perm_get(folder: str) -> dict | None:
     """某目录的绑定信息 {user_id, username, time}; 未绑定返回 None。"""
     item = _load_perms().get(str(folder or ''))
-    return dict(item) if isinstance(item, dict) else None
+    return dict(item) if item else None
 
 
 def perm_set(folder: str, user_id: str, username: str = '') -> dict:
-    """绑定/改绑目录到用户 (面板「增/改」与新游戏自动绑定共用)。"""
-    folder = str(folder or '').strip()
+    """绑定/改绑目录到用户 (面板与新游戏自动绑定共用)。没给昵称就沿用这个人已有的;
+    没换人 (只改昵称) 的绑定时间不动。"""
+    folder, user_id = str(folder or '').strip(), str(user_id or '').strip()
     data = _load_perms()
-    data[folder] = {
-        'user_id': str(user_id or '').strip(),
-        'username': str(username or '').strip(),
-        'time': time.strftime('%Y-%m-%d %H:%M:%S'),
-    }
-    _save_perms(data)
+    username = str(username or '').strip() or _latest_name(data, user_id)
+    old = data.get(folder) or {}
+    since = old.get('time') if old.get('user_id') == user_id else ''
+    data[folder] = {'user_id': user_id, 'username': username, 'time': since or time.strftime('%Y-%m-%d %H:%M:%S')}
+    if username:
+        _unify_name(data, user_id, username)
+    _save_json(PERMS_FILE, data)
     return dict(data[folder])
+
+
+def perm_rename(user_id: str, username: str) -> bool:
+    """这个人换了昵称 (每次上传时核对)。没绑过目录、昵称是空的或没变都不写。"""
+    user_id, username, data = str(user_id or ''), str(username or '').strip(), _load_perms()
+    if not user_id or not username or not _unify_name(data, user_id, username):
+        return False
+    _save_json(PERMS_FILE, data)
+    return True
 
 
 def perm_delete(folder: str) -> bool:
     data = _load_perms()
-    if str(folder or '') not in data:
+    if data.pop(str(folder or ''), None) is None:
         return False
-    del data[str(folder)]
-    _save_perms(data)
+    _save_json(PERMS_FILE, data)
     return True
 
 
-def perm_list() -> list:
-    """全部绑定 [{folder, user_id, username, time}], 按目录名排序。"""
-    return [{'folder': k, **v} for k, v in sorted(_load_perms().items())
-            if isinstance(v, dict)]
+def perm_users() -> list:
+    """按人归类 [{user_id, username, games: [{folder, time}]}]: 游戏多的在前, 目录按名字排。"""
+    data, users = _load_perms(), {}
+    for folder, v in sorted(data.items()):
+        users.setdefault(str(v.get('user_id') or ''), []).append({'folder': folder, 'time': v.get('time') or ''})
+    return [{'user_id': uid, 'username': _latest_name(data, uid), 'games': games}
+            for uid, games in sorted(users.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+
+
+# ==================== @全体 机会 ====================
+# at_all.json: {folder: {...}} — 每个游戏一次。**没有这个目录 = 没用过**, 所以老游戏不用
+# 逐个发放。与 permissions.json 分开存: 删绑定、改绑都不该把用过的那次还回去。字段:
+#   state      booked 已预约 / used 已用掉; 没有 = 还没用
+#   task_id, send_at, target   LGTBot 的预约 ID、发送时刻 (时间戳)、发送群; 管理员移除权限
+#              也记成 used, 但没发过, 就没有这三样
+#   user_id, group_id, appid   谁在哪个群用哪个 bot 约的, 出了结果往那里说
+#   new_since  新游戏编译成功的时刻, LGTBot 重启之前还不能玩 (见 announce._waiting)
+
+def at_all_get(folder: str) -> dict:
+    """某目录的记账; 没用过返回空 dict。"""
+    item = _load_json(AT_ALL_FILE).get(str(folder or ''))
+    return dict(item) if isinstance(item, dict) else {}
+
+
+def at_all_items() -> dict:
+    return {k: dict(v) for k, v in _load_json(AT_ALL_FILE).items() if isinstance(v, dict)}
+
+
+def at_all_set(folder: str, **fields) -> dict:
+    """整条换成 ``fields``。"""
+    data = _load_json(AT_ALL_FILE)
+    data[str(folder)] = dict(fields)
+    _save_json(AT_ALL_FILE, data)
+    return dict(fields)
+
+
+def at_all_clear(folder: str) -> bool:
+    """删掉记账 = 机会还回去。"""
+    data = _load_json(AT_ALL_FILE)
+    if data.pop(str(folder or ''), None) is None:
+        return False
+    _save_json(AT_ALL_FILE, data)
+    return True
+
+
+def at_all_wait_restart(folder: str):
+    """新游戏编译成功: 记下时刻, 等 LGTBot 重启过才能约。
+
+    已经约过或用过的不动 —— 目录被删掉后又当新游戏传一遍, 也没有第二次。"""
+    if not at_all_get(folder).get('state'):
+        at_all_set(folder, new_since=time.time())
+
+
+# at_all_log.json: [{id, folder, title, template, content, user_id, booked_at, send_at,
+#   status, detail, done_at}], 新的在前; status: booked / sent / failed / cancelled。
+# 与上面的记账分开: 那边只管「这一次还在不在」, 还回去就没了; 发过什么、为什么没发成看这里
+
+def at_all_log() -> list:
+    return [r for r in _load_json(AT_ALL_LOG_FILE, list) if isinstance(r, dict)]
+
+
+def at_all_log_add(**fields):
+    _save_json(AT_ALL_LOG_FILE, [fields] + at_all_log())
+
+
+def at_all_log_done(task_id: str, status: str, detail: str = ''):
+    """一条预约有了结果; 已经有结果的不再改 (同步与到点核对可能先后赶到)。"""
+    rows = at_all_log()
+    hit = next((r for r in rows if r.get('id') == task_id and r.get('status') == 'booked'), None)
+    if hit:
+        hit.update(status=status, detail=detail, done_at=time.time())
+        _save_json(AT_ALL_LOG_FILE, rows)
+
+
+def load_templates() -> dict | None:
+    """@全体 模板 {名字: {scope, content, buttons}}, 顺序就是编号顺序; 没改过返回 None (用默认的)。"""
+    if not os.path.isfile(TEMPLATES_FILE):
+        return None
+    return {k: v for k, v in _load_json(TEMPLATES_FILE).items() if isinstance(v, dict)}
+
+
+def save_templates(data: dict):
+    _save_json(TEMPLATES_FILE, data)
 
 
 def save_archive(rid: str, filename: str, data: bytes) -> str:

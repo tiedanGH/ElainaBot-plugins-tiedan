@@ -33,6 +33,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
 .field{margin-bottom:14px}.field label{display:block;font-size:12.5px;font-weight:600;color:var(--text2);margin-bottom:7px}
 input,select,textarea{background:var(--card);border:1px solid var(--border-strong);color:var(--text);border-radius:9px;padding:10px 12px;outline:none;font:13px inherit;width:100%;transition:border-color .15s,box-shadow .15s}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input:disabled{background:var(--card2);color:var(--muted)}
 textarea{resize:vertical;min-height:80px;line-height:1.65}
 .mono,.mono-ta{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .mono-ta{background:var(--card2);font-size:11.5px}
@@ -41,8 +42,21 @@ textarea{resize:vertical;min-height:80px;line-height:1.65}
 .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
-#perm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-@media(max-width:1100px){#perm-grid,.grid3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:1100px){.grid3{grid-template-columns:repeat(2,1fr)}}
+.user{display:grid;grid-template-columns:260px 1fr;gap:18px;padding:15px 0;border-top:1px solid var(--border)}
+.games{display:flex;flex-wrap:wrap;gap:7px;align-content:flex-start}
+.game{padding:5px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card2);color:var(--muted);font:600 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer}
+.game:hover{border-color:var(--muted)}
+.game.free{background:var(--accent-soft);border-color:rgba(0,153,255,.4);color:#0077c8}.game.free:hover{border-color:var(--accent)}
+.game.booked{background:rgba(255,149,0,.12);border-color:rgba(255,149,0,.4);color:#b26a00}
+.game.waiting{background:transparent;border-style:dashed;border-color:var(--border-strong);color:var(--text2)}
+.game.still{font-family:inherit;pointer-events:none}
+.tpl{border:1px solid var(--border);border-radius:12px;background:var(--card2);padding:14px 16px}
+.tpl-head{display:flex;align-items:center;gap:8px;margin-bottom:11px;font-size:13.5px}
+.bubble{background:var(--card);border:1px solid var(--border);border-radius:4px 12px 12px 12px;padding:11px 13px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.bubble .at{color:var(--accent)}
+.keys{display:flex;gap:7px;margin-top:8px}
+.key{flex:1;min-width:0;text-align:center;padding:6px 8px;border:1px solid rgba(0,153,255,.4);border-radius:7px;color:var(--accent);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .btn{padding:9px 15px;border-radius:10px;border:1px solid var(--border-strong);background:var(--card);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;transition:background .15s,border-color .15s,color .15s,transform .15s}
 .btn:hover{background:var(--card2);border-color:var(--muted)}.btn:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}.btn:active:not(:disabled){transform:translateY(1px)}
 .btn-accent{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -81,7 +95,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
 #toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,8px);opacity:0;pointer-events:none;z-index:60;background:rgba(0,0,0,.82);color:#fff;padding:10px 18px;border-radius:10px;font-size:12px;transition:.2s}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .spin{width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;opacity:.72;animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
-@media(max-width:820px){.wrap{padding:20px 12px 36px}.stats{grid-template-columns:repeat(2,1fr);gap:10px}.grid2,.grid3{grid-template-columns:1fr}.grid5{grid-template-columns:repeat(2,1fr)}.grid5>.field:nth-child(5){grid-column:1/-1}.hero{flex-direction:column;align-items:flex-start}.card{padding:18px}.kv{grid-template-columns:1fr}#perm-grid{grid-template-columns:1fr}}
+@media(max-width:820px){.wrap{padding:20px 12px 36px}.stats{grid-template-columns:repeat(2,1fr);gap:10px}.grid2,.grid3{grid-template-columns:1fr}.grid5{grid-template-columns:repeat(2,1fr)}.grid5>.field:nth-child(5){grid-column:1/-1}.hero{flex-direction:column;align-items:flex-start}.card{padding:18px}.kv{grid-template-columns:1fr}.user{grid-template-columns:1fr;gap:10px}}
 </style>
 </head>
 <body>
@@ -104,6 +118,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
   <div class="tabs">
     <button class="tab on" data-tab="cfg" onclick="switchTab('cfg')">配置</button>
     <button class="tab" data-tab="perm" onclick="switchTab('perm')">权限管理</button>
+    <button class="tab" data-tab="at" onclick="switchTab('at')">@全体</button>
     <button class="tab" data-tab="rec" onclick="switchTab('rec')">审核记录</button>
     <button class="tab" data-tab="file" onclick="switchTab('file')">数据文件</button>
   </div>
@@ -247,7 +262,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
   <!-- ==================== 审核记录 ==================== -->
   <div id="tab-rec" style="display:none">
     <div class="card">
-      <h3>审核记录 <span class="hint">群内只输出结论与未通过分类；完整审核回复见「查看」</span>
+      <h3>审核记录 <span class="hint">群内只输出结论与未通过分类；完整审核回复见「查看」。<span id="rec-keep"></span></span>
         <span style="margin-left:auto;display:flex;gap:8px">
           <button class="btn btn-sm" onclick="loadRecords()">刷新</button>
           <button class="btn btn-sm btn-soft" onclick="clearRecords()">清空记录索引</button>
@@ -261,28 +276,46 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
   <div id="tab-perm" style="display:none">
     <div class="card">
       <h3>目录更新权限 <span class="hint">新游戏上传成功后自动绑定上传者；已有目录仅绑定用户可更新（主人 force 不受限）</span>
-        <span style="margin-left:auto"><button class="btn btn-sm" onclick="loadPerms()">刷新</button></span>
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button class="btn btn-sm btn-accent" onclick="editPerm()">新增绑定</button>
+          <button class="btn btn-sm" onclick="loadPerms()">刷新</button>
+        </span>
       </h3>
-      <div class="row" style="margin-bottom:16px">
-        <div class="field" style="max-width:220px;min-width:150px">
-          <label>游戏目录名</label>
-          <input id="perm_folder" class="mono" placeholder="gomoku">
-        </div>
-        <div class="field" style="flex:2;min-width:220px">
-          <label>用户 openid</label>
-          <input id="perm_user" class="mono" placeholder="用户 user_id">
-        </div>
-        <div class="field" style="flex:1;min-width:130px">
-          <label>用户名称（识别用）</label>
-          <input id="perm_name" placeholder="昵称备注">
-        </div>
-        <button class="btn btn-accent" onclick="savePerm()">保存绑定</button>
-        <button class="btn btn-soft" onclick="clearPermForm()">清空</button>
+      <div id="perm-legend" class="games" style="align-items:center;margin-bottom:15px"></div>
+      <div id="perm-list"></div>
+    </div>
+  </div>
+
+  <!-- ==================== @全体 ==================== -->
+  <div id="tab-at" style="display:none">
+    <div class="card">
+      <h3>@全体 宣传 <span class="hint">每个绑定了用户的游戏有 1 次机会，长期有效；哪些还没用过、移除或加回某个游戏的权限，都在「权限管理」页</span></h3>
+      <div class="row">
+        <div class="field" style="flex:2;min-width:260px"><label>发送群 openid（只能填一个）</label><input id="at_all_group" class="mono" placeholder="群 openid"></div>
+        <div class="field" style="max-width:150px"><label>最少隔几天发一次</label><input id="at_all_gap_days" type="number" min="1" max="30"></div>
+        <label class="switch"><input type="checkbox" id="at_all_enabled"> 开放 /announce 指令</label>
+        <button class="btn btn-accent" id="btn-at-save" onclick="saveAtAll()">保存</button>
       </div>
-      <div class="hint" style="margin-bottom:12px">
-        保存时按目录名匹配：目录已有绑定则覆盖（改绑），没有则新增。删除绑定后该目录任何人都无法更新（主人 force 除外），直到重新绑定。
+      <div class="hint" style="margin-top:12px">
+        绑定的用户发 <code>/announce</code>（简写 <code>/ann</code>、<code>/宣传</code>）看自己哪些游戏还没用过，加文件夹名看模板，再选一个、填 9:00–22:00 之间的时间，到点由 LGTBot 发出。QQ 限制每群每天 1 次，那天被占了自动往后顺延，最远 7 天。<br>
+        接口地址和密钥沿用「配置」页的编译接口，需要 LGTBot 插件 2.20.8 以上；机器人须是发送群的管理员，且该群开了主动消息。<br>
+        关掉开关只是不再接受新预约，<b>已经约好的照常发出</b>，要停就在下面的发送记录里取消。
       </div>
-      <div id="perm-grid"></div>
+    </div>
+
+    <div class="card">
+      <h3>消息模板 <span class="hint">用户只能从这里选，自己写不了内容；改动立即生效，已经约好的不受影响</span>
+        <span style="margin-left:auto"><button class="btn btn-sm btn-accent" onclick="editTpl()">新增模板</button></span>
+      </h3>
+      <div id="tpl-list" class="grid2"></div>
+    </div>
+
+    <div class="card">
+      <h3>发送记录 <span class="hint">过了发送时间会自动核对结果；没发成或被取消的，机会自动退回</span>
+        <span style="margin-left:auto"><button class="btn btn-sm" id="btn-at-sync" onclick="syncAtAll()">同步状态</button></span>
+      </h3>
+      <div id="at-waiting"></div>
+      <div id="at-table"></div>
     </div>
   </div>
 
@@ -294,7 +327,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
       </h3>
       <div id="dir-stats" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"></div>
       <div id="file-table"></div>
-      <div class="hint" style="margin-top:10px">备份（backups/）与待重编暂存（pending/）按整个文件夹展示与删除，不展开内部文件。</div>
+      <div class="hint" style="margin-top:10px">备份（backups/）与待重编暂存（pending/）按整个文件夹展示与删除，不展开内部文件。审核留档、压缩包、报告页和备份只留 90 天，每天自动清理。</div>
     </div>
   </div>
 </div>
@@ -325,7 +358,8 @@ let CFG={},LABELS={},CRIT_LABELS={},RECORDS=[];
 
 function $(id){return document.getElementById(id)}
 function esc(v){return String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function toast(m){const el=$('toast');el.textContent=m;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2200)}
+let TOAST=0;
+function toast(m){const el=$('toast');el.textContent=m;el.classList.add('show');clearTimeout(TOAST);TOAST=setTimeout(()=>el.classList.remove('show'),Math.max(2200,m.length*110))}
 function setBusy(btn,busy,text){btn.disabled=busy;btn.innerHTML=busy?'<span class="spin"></span>处理中…':text}
 function show(el,ok,html){el.className='result show '+(ok?'ok':'err');el.innerHTML=html}
 function fmtSize(n){n=Number(n||0);return n>=1048576?(n/1048576).toFixed(2)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':n+' B'}
@@ -342,11 +376,24 @@ async function api(path,method='GET',body){
 }
 
 function switchTab(name){
-  ['cfg','rec','perm','file'].forEach(t=>{$('tab-'+t).style.display=t===name?'':'none'});
+  ['cfg','perm','at','rec','file'].forEach(t=>{$('tab-'+t).style.display=t===name?'':'none'});
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
-  if(name==='rec')loadRecords();
   if(name==='perm')loadPerms();
+  if(name==='at')loadAtAll();
+  if(name==='rec')loadRecords();
   if(name==='file')loadFiles();
+}
+
+/* 弹窗。里面有没保存的改动时，点到外面或按 Esc 不会直接关掉 */
+let DIRTY=false;
+function openModal(title,html){
+  $('modal-title').textContent=title;$('modal-body').innerHTML=html;DIRTY=false;
+  $('modal-mask').classList.add('show');
+}
+function closeModal(saved){
+  if(!$('modal-mask').classList.contains('show'))return;
+  if(DIRTY&&saved!==true&&!confirm('改动还没保存，确定关闭？'))return;
+  DIRTY=false;$('modal-mask').classList.remove('show');
 }
 
 /* ==================== 配置 ==================== */
@@ -365,6 +412,8 @@ async function loadConfig(){
   const r=await api('/config');
   if(!r.success)return toast(r.error||'读取配置失败');
   CFG=r.config||{};renderConfig();
+  $('at_all_enabled').checked=!!CFG.at_all_enabled;
+  $('at_all_group').value=CFG.at_all_group||'';$('at_all_gap_days').value=CFG.at_all_gap_days??1;
 }
 function collect(){
   const body={};
@@ -541,11 +590,15 @@ function reportRow(rec){
   if(!/^https?:\/\//i.test(u))return '';
   return `<dt>失败报告页</dt><dd><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></dd>`;
 }
-async function loadRecords(){
-  const r=await api('/records');
+/* 一页 100 条；more = 接着往下取（中途来了新记录会错位一条，按记录号去重） */
+async function loadRecords(more){
+  const old=more?RECORDS:[],seen=new Set(old.map(x=>x.id));
+  const r=await api('/records?offset='+old.length);
   if(!r.success)return toast('读取记录失败');
-  RECORDS=r.records||[];LABELS=r.labels||{};CRIT_LABELS=r.criteria_labels||r.labels||{};
+  RECORDS=old.concat((r.records||[]).filter(x=>!seen.has(x.id)));
+  LABELS=r.labels||{};CRIT_LABELS=r.criteria_labels||r.labels||{};
   const s=r.stats||{};
+  $('rec-keep').textContent=`记录与留档只留 ${r.keep_days} 天，每天自动清理`;
   $('st-total').textContent=s.total??0;$('st-pass').textContent=s.passed??0;
   $('st-reject').textContent=s.rejected??0;$('st-manual').textContent=s.manual??0;
   $('st-pass-label').textContent=s.forced?`已上传（含强制 ${s.forced}）`:'已上传';
@@ -568,7 +621,8 @@ async function loadRecords(){
   </tr>`).join('');
   $('rec-table').innerHTML=`<div class="tbl-wrap"><table><thead><tr>
     <th>时间</th><th>文件</th><th>目标</th><th>提交者</th><th>结果</th><th>未通过分类 / 原因</th><th>落地名称</th><th>耗时</th><th></th>
-  </tr></thead><tbody>${rows}</tbody></table></div>`;
+  </tr></thead><tbody>${rows}</tbody></table></div>
+  ${RECORDS.length<s.total?`<div class="actions" style="justify-content:center;margin-top:14px"><button class="btn btn-sm" onclick="loadRecords(true)">显示更多（还有 ${s.total-RECORDS.length} 条）</button></div>`:''}`;
 }
 async function openRecord(id){
   const r=await api('/record?id='+encodeURIComponent(id));
@@ -601,15 +655,13 @@ async function openRecord(id){
     ['内容 SHA256',rec.sha256||'-'],['依据记录',rec.source_record||'-'],
     ['错误',rec.error||'无'],
   ].map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')+reportRow(rec);
-  $('modal-title').textContent='审核详情 '+id;
-  $('modal-body').innerHTML=`<dl class="kv">${kv}</dl>
+  openModal('审核详情 '+id,`<dl class="kv">${kv}</dl>
     <div class="hint" style="margin-bottom:8px">以下为审核服务的完整回复（群内不输出，仅留档于 data/reviews/）</div>
     <pre class="raw">${esc(r.review_text||'(无留档)')}</pre>
     <div class="actions" style="margin-top:14px">
       ${hasDownload(rec)?`<button class="btn" onclick="downloadRecord('${esc(id)}',this)">下载留档</button>`:''}
-      <button class="btn btn-soft" onclick="delRecord('${esc(id)}',true)">删除这条记录</button>
-    </div>`;
-  $('modal-mask').classList.add('show');
+      <button class="btn btn-soft" onclick="delRecord('${esc(id)}')">删除这条记录</button>
+    </div>`);
 }
 /* 下载一条记录的留档：审核留档 md，外加上传原件的留档（上传时开着「留档原压缩包」才有，
    没有就只下 md）。没走到审核就被拦下的（包不完整、含隐藏文件等）只有原件、没有 md。
@@ -658,15 +710,14 @@ async function downloadRecord(id,btn){
    注意：删掉后该内容的 sha256 就查不到了，同一个压缩包可以重新上传 ——
    这是让**普通上传者**能重传同一个包的唯一办法，弹窗里要讲清楚。
    （主人自己不必走这条：/upload f 本来就不受查重限制，见 app/flow.py 的 2.5 步。） */
-async function delRecord(id,fromModal){
+async function delRecord(id){
   if(!confirm('删除记录 '+id+' ？\n\n将一并删除它的审核留档与压缩包留档。\n'
     +'删除后该内容的查重记录消失，同一个压缩包可以重新上传。'))return;
   const r=await api('/record/delete','POST',{id});
   if(!r.success)return toast(r.error||'删除失败');
   const n=(r.files||[]).length;
   toast('已删除记录'+(n?`，同时清理 ${n} 个留档文件`:''));
-  if(fromModal)$('modal-mask').classList.remove('show');
-  loadRecords();
+  closeModal();loadRecords();
 }
 async function clearRecords(){
   if(!confirm('清空审核记录索引？reviews/ archives/ 里的留档文件会保留，可在「数据文件」页单独删除。'))return;
@@ -676,49 +727,212 @@ async function clearRecords(){
 }
 
 /* ==================== 权限管理 ==================== */
-function renderPerms(perms){
-  if(!(perms||[]).length){
-    $('perm-grid').innerHTML='<div class="empty" style="grid-column:1/-1">暂无目录绑定；新游戏上传成功后会自动出现在这里</div>';
-    return;
-  }
-  $('perm-grid').innerHTML=perms.map(p=>`<div class="t-card" style="border:1px solid var(--border);border-radius:12px;background:var(--card2);padding:13px 15px">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-      <div style="font-weight:700;font-size:13.5px">📁 ${esc(p.folder)}</div>
-      <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
-        <span class="hint" style="white-space:nowrap">绑定时间: ${esc(p.time||'-')}</span>
-        <button class="btn btn-sm" onclick="editPerm('${esc(p.folder)}')">改绑</button>
-        <button class="btn btn-sm btn-soft" onclick="delPerm('${esc(p.folder)}')">删除</button>
-      </div>
+/* 按用户汇总，名下每个游戏按「那 1 次 @全体 用没用」上色 */
+let USERS=[];
+const AT_STATES=[['free','还没用过 @全体'],['booked','已预约'],['used','已使用'],['waiting','等 LGTBot 重启后可用']];
+async function loadPerms(){applyPerms(await api('/perms'),'读取权限失败')}
+function applyPerms(r,fail){
+  if(!r.success){toast(r.error||fail);return false}
+  USERS=r.users||[];
+  const count={};
+  USERS.forEach(u=>u.games.forEach(g=>{const s=g.at_all.state||'free';count[s]=(count[s]||0)+1}));
+  $('perm-legend').innerHTML=AT_STATES.filter(([s])=>s!=='waiting'||count[s])
+    .map(([s,t])=>`<span class="game still ${s}">${t} ${count[s]||0}</span>`).join('')
+    +'<span class="hint">点游戏可以改绑、删除绑定，移除或加回它的 @全体 权限；昵称每人只有一个，上传时发现换了会自动更新</span>';
+  $('perm-list').innerHTML=USERS.map(u=>`<div class="user">
+    <div>
+      <b style="font-size:14px">${esc(u.username||'（没有昵称）')}</b> <span class="hint">${u.games.length} 个游戏</span>
+      <div class="mono" style="color:var(--muted);margin-top:4px">${esc(u.user_id)}</div>
     </div>
-    <div class="mono" style="margin-top:7px;color:var(--text2)">👤 ${esc(p.user_id||'')} | ${esc(p.username||'（未记录名称）')}</div>
-  </div>`).join('');
-}
-let PERMS=[];
-async function loadPerms(){
-  const r=await api('/perms');
-  if(!r.success)return toast(r.error||'读取权限失败');
-  PERMS=r.perms||[];renderPerms(PERMS);
+    <div class="games">${u.games.map(g=>`<button class="game ${esc(g.at_all.state||'free')}" title="${esc('@全体：'+g.at_all.text)}"
+      data-folder="${esc(g.folder)}" onclick="editPerm(this.dataset.folder)">${esc(g.folder)}</button>`).join('')}</div>
+  </div>`).join('')||'<div class="empty">暂无目录绑定；新游戏上传成功后会自动出现在这里</div>';
+  return true;
 }
 function editPerm(folder){
-  const p=PERMS.find(x=>x.folder===folder);
-  if(!p)return;
-  $('perm_folder').value=p.folder;$('perm_user').value=p.user_id||'';$('perm_name').value=p.username||'';
-  $('perm_folder').focus();
+  const u=USERS.find(x=>x.games.some(g=>g.folder===folder))||{};
+  const g=(u.games||[]).find(x=>x.folder===folder);
+  PERM_G=g||null;PERM_USED=null;
+  openModal(g?'游戏目录 '+folder:'新增绑定',`
+    ${g?`<dl class="kv" style="align-items:center"><dt>绑定时间</dt><dd>${esc(g.time||'-')}</dd><dt>@全体 权限</dt><dd id="perm-at"></dd></dl>`:''}
+    <div class="grid3">
+      <div class="field"><label>游戏目录名</label><input id="perm_folder" class="mono" value="${esc(folder||'')}" ${g?'disabled':'placeholder="gomoku"'}></div>
+      <div class="field"><label>用户 openid</label><input id="perm_user" class="mono" list="perm-users" value="${esc(u.user_id||'')}" oninput="fillPermName()"></div>
+      <div class="field"><label>昵称（可留空，留空沿用已有的）</label><input id="perm_name" value="${esc(u.username||'')}"></div>
+    </div>
+    <datalist id="perm-users">${USERS.map(x=>`<option value="${esc(x.user_id)}">${esc(x.username)}</option>`).join('')}</datalist>
+    <div class="hint">目录已有绑定时保存就是改绑。昵称跟着用户走，改了这个用户名下的都一起变。删除绑定后这个目录谁都更新不了（主人 force 除外），直到重新绑定。@全体 权限跟着目录走，改绑、删除绑定都不影响。</div>
+    <div class="actions" style="margin-top:16px">
+      ${g?`<button class="btn btn-soft" data-folder="${esc(folder)}" onclick="delPerm(this.dataset.folder)">删除绑定</button>`:''}
+      <button class="btn btn-accent" onclick="savePerm()">保存</button>
+    </div>`);
+  drawPermAt();
 }
-function clearPermForm(){$('perm_folder').value='';$('perm_user').value='';$('perm_name').value=''}
+/* 弹窗里的 @全体 权限：点一下直接变，再点变回来，保存时才生效。约着的只能先取消（要在群里通知，单独确认） */
+let PERM_G=null,PERM_USED=null;      /* 正在改的游戏；点成「已使用」是 true、点成能用是 false、没动过是 null */
+function drawPermAt(){
+  if(!PERM_G)return;
+  const st=PERM_G.at_all.state,used=PERM_USED??(st==='used');
+  $('perm-at').innerHTML=(PERM_USED===null?esc(PERM_G.at_all.text):`<b>${used?'已使用':'还没用过'}</b> <span class="hint">点保存生效</span>`)
+    +(st==='booked'?`<button class="btn btn-sm" style="margin-left:10px" onclick="changeAtAll(PERM_G.folder,'cancel')">取消预约</button>`
+      :`<button class="btn btn-sm" style="margin-left:10px" onclick="flipPermAt()">${used?'加回权限':'移除权限'}</button>`);
+}
+function flipPermAt(){
+  PERM_USED=PERM_USED===null?PERM_G.at_all.state!=='used':null;
+  DIRTY=true;drawPermAt();
+}
+/* 换了 openid 就换成那个用户的昵称，免得把上一位的昵称存到新用户名下 */
+function fillPermName(){
+  const u=USERS.find(x=>x.user_id===$('perm_user').value.trim());
+  $('perm_name').value=u?u.username:'';
+}
 async function savePerm(){
   const folder=$('perm_folder').value.trim(),user=$('perm_user').value.trim();
   if(!folder)return toast('请填写目录名');
   if(!user)return toast('请填写用户 openid');
-  const r=await api('/perms/save','POST',{folder,user_id:user,username:$('perm_name').value.trim()});
-  if(!r.success)return toast(r.error||'保存失败');
-  PERMS=r.perms||[];renderPerms(PERMS);clearPermForm();toast('已保存绑定');
+  const body={folder,user_id:user,username:$('perm_name').value.trim()};
+  if(PERM_USED!==null)body.at_all_used=PERM_USED;
+  if(applyPerms(await api('/perms/save','POST',body),'保存失败')){closeModal(true);toast('已保存')}
 }
 async function delPerm(folder){
   if(!confirm('删除目录「'+folder+'」的绑定？删除后该目录任何人都无法更新（主人 force 除外）。'))return;
-  const r=await api('/perms/delete','POST',{folder});
-  if(!r.success)return toast(r.error||'删除失败');
-  PERMS=r.perms||[];renderPerms(PERMS);toast('已删除绑定');
+  if(applyPerms(await api('/perms/delete','POST',{folder}),'删除失败')){closeModal(true);toast('已删除绑定')}
+}
+
+/* ==================== @全体 ==================== */
+let AT={templates:[],params:[],scopes:{},waiting:[],records:[]};
+/* 确认后立即生效的两个动作 */
+const AT_ACT={
+  cancel:{ask:'取消它预约的 @全体？机会会退回，并在上传群告诉预约的人。',done:'已取消预约'},
+  open:{ask:'它要等 LGTBot 重启后才能预约，确定现在就放开？游戏如果还没加载，@全体 之后大家玩不了。',done:'已放开'}};
+const AT_PILL={booked:['man','预约中'],sent:['ok','已发出'],failed:['no','没发成'],cancelled:['gray','已取消']};
+async function loadAtAll(){applyAtAll(await api('/at_all'),'读取失败')}
+/* 出错的回复里也带着最新数据（想取消的那条可能刚好发出去了），照样重画 */
+function applyAtAll(r,fail){
+  if(r.templates){AT=r;renderAtAll()}
+  if(!r.success)toast(r.error||fail);
+  return !!r.success;
+}
+function bubble(p,buttons=true){
+  return `<div class="bubble"><span class="at">@全体成员</span>\n${esc(p.content)}</div>`
+    +(buttons?(p.buttons||[]).map(row=>`<div class="keys">${row.map(b=>`<span class="key" title="${esc(b.kind+'：'+b.data)}">${esc(b.text)}</span>`).join('')}</div>`).join(''):'');
+}
+function renderAtAll(){
+  $('tpl-list').innerHTML=AT.templates.map(t=>`<div class="tpl">
+    <div class="tpl-head"><b>${esc(t.name)}</b><span class="pill gray">${esc(AT.scopes[t.scope]||t.scope)}</span>
+      <span style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn btn-sm" data-name="${esc(t.name)}" onclick="editTpl(this.dataset.name)">编辑</button>
+        <button class="btn btn-sm btn-soft" data-name="${esc(t.name)}" onclick="delTpl(this.dataset.name)">删除</button></span></div>
+    ${bubble(t.preview)}
+  </div>`).join('')||'<div class="empty" style="grid-column:1/-1">一个模板都没有，用户现在约不了 @全体</div>';
+  $('at-waiting').innerHTML=AT.waiting.length?`<div class="games" style="align-items:center;margin-bottom:14px"><span class="hint">新游戏要等 LGTBot 重启后才能预约，点一下可以现在放开：</span>
+    ${AT.waiting.map(f=>`<button class="game waiting" data-folder="${esc(f)}" onclick="changeAtAll(this.dataset.folder,'open')">${esc(f)}</button>`).join('')}</div>`:'';
+  /* 没发的排前面，先发的在上；其余新的在上 */
+  const live=r=>r.status==='booked';
+  const rows=[...AT.records].sort((a,b)=>live(b)-live(a)||(live(a)?a.send_at-b.send_at:b.send_at-a.send_at));
+  $('at-table').innerHTML=rows.length?`<div class="tbl-wrap"><table><thead><tr>
+    <th>发送时间</th><th>游戏</th><th>预约人</th><th>内容</th><th>状态</th><th></th></tr></thead><tbody>${rows.map(atRow).join('')}</tbody></table></div>`
+    :'<div class="empty">还没有预约过；用户用 /announce 约好之后会出现在这里</div>';
+}
+function atRow(r){
+  const [cls,text]=AT_PILL[r.status]||['gray',r.status];
+  return `<tr>
+    <td class="mono" style="white-space:nowrap">${fmtTime(r.send_at)}<div class="hint">约于 ${fmtTime(r.booked_at)}</div></td>
+    <td>${esc(r.title)}<div class="mono hint">${esc(r.folder)}</div></td>
+    <td>${esc(r.username||'-')}<div class="mono hint">${esc(String(r.user_id||'').slice(0,10))}…</div></td>
+    <td style="white-space:pre-line;line-height:1.6">${esc(r.content)}<div class="hint">模板：${esc(r.template)}</div></td>
+    <td><span class="pill ${cls}">${esc(text)}</span>${r.detail?`<div class="hint" style="margin-top:4px">${esc(r.detail)}</div>`:''}</td>
+    <td>${r.status==='booked'?`<button class="btn btn-sm btn-soft" data-folder="${esc(r.folder)}" onclick="changeAtAll(this.dataset.folder,'cancel')">取消预约</button>`:''}</td>
+  </tr>`;
+}
+async function changeAtAll(folder,act){
+  const a=AT_ACT[act];
+  if(!confirm('「'+folder+'」：'+a.ask))return;
+  const ok=applyAtAll(await api('/at_all/reset','POST',{folder}),'操作失败');
+  closeModal(true);
+  await loadPerms();
+  if(ok)toast(a.done);
+}
+async function syncAtAll(){
+  const btn=$('btn-at-sync');setBusy(btn,true);
+  const r=await api('/at_all/sync','POST',{});
+  setBusy(btn,false,'同步状态');
+  if(!applyAtAll(r,'同步失败'))return;
+  const c=r.count||{},parts=[['sent','条已发出'],['failed','条没发成'],['cancelled','条已取消'],['pending','条还没到时间'],
+    ['unknown','条查不到结果，请到「配置」页测试编译接口']].filter(([k])=>c[k]).map(([k,t])=>c[k]+' '+t);
+  toast(parts.length?'已同步：'+parts.join('，'):'没有等结果的预约');
+}
+async function saveAtAll(){
+  const btn=$('btn-at-save');setBusy(btn,true);
+  const r=await api('/config','POST',{at_all_enabled:$('at_all_enabled').checked,
+    at_all_group:$('at_all_group').value.trim(),at_all_gap_days:Number($('at_all_gap_days').value||1)});
+  setBusy(btn,false,'保存');
+  if(!r.success)return toast(r.error||'保存失败');
+  const c=CFG=r.config||{};
+  $('at_all_group').value=c.at_all_group||'';$('at_all_gap_days').value=c.at_all_gap_days??1;
+  toast(c.at_all_enabled&&!c.at_all_group?'已保存；还没填发送群，/announce 暂时用不了':'已保存并立即生效');
+}
+
+/* ---- 模板编辑：写法同主框架的消息模板，边写边由后端校验并预览 ---- */
+let TPL_FIELD='tpl-content',TPL_SEQ=0,TPL_TIMER=0;
+function editTpl(name){
+  const t=AT.templates.find(x=>x.name===name)||{name:'',scope:'all',content:'',buttons:''};
+  TPL_FIELD='tpl-content';
+  openModal(name?'编辑模板':'新增模板',`
+    <div class="grid2">
+      <div>
+        <div class="row" style="margin-bottom:14px">
+          <div class="field"><label>模板名（用户看得到）</label><input id="tpl-name" maxlength="20" value="${esc(t.name)}"></div>
+          <div class="field"><label>给谁用</label><select id="tpl-scope">${Object.entries(AT.scopes).map(([k,v])=>`<option value="${esc(k)}" ${k===t.scope?'selected':''}>${esc(v)}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label>内容（支持 markdown）</label><textarea id="tpl-content" rows="6" style="font-family:inherit;font-size:13px" onfocus="TPL_FIELD=this.id"></textarea></div>
+        <div class="field"><label>按钮（留空就不带）</label><textarea id="tpl-buttons" class="mono-ta" rows="6" spellcheck="false" onfocus="TPL_FIELD=this.id"></textarea></div>
+        <div class="games">${AT.params.map(p=>`<button class="game" title="${esc(p.label)}" data-key="${esc(p.key)}" onclick="putParam(this.dataset.key)">{${esc(p.key)}}</button>`).join('')}</div>
+      </div>
+      <div>
+        <div class="field"><label>预览（用示例游戏填的）</label><div id="tpl-preview"></div></div>
+        <div class="hint">
+          ${AT.params.map(p=>`<code>{${esc(p.key)}}</code> ${esc(p.label)}`).join('　')}<br>
+          点左边的参数插到光标处。某一行、某个按钮用到的参数没有内容时（比如游戏没写简介），那一行、那个按钮不发。<br>
+          按钮写成 <code>[[{text: "文字", data: "指令"}]]</code>：外层每个 [] 是一行，里面每个 {} 是一个按钮，最多 5 行、每行 5 个；带 {参数} 的文字要加引号。
+          <code>type: 1</code> 点了直接执行，不写就是填进输入框；<code>link</code> 打开网页；<code>style</code> 0–4 是颜色；<code>enter</code>、<code>reply</code>、<code>admin</code> 同主框架。
+        </div>
+      </div>
+    </div>
+    <div id="tpl-error" class="result"></div>
+    <div class="actions" style="margin-top:14px">
+      <button class="btn btn-soft" onclick="closeModal()">取消</button>
+      <button class="btn btn-accent" id="btn-tpl-save" data-orig="${esc(t.name)}" onclick="saveTpl(this)">保存</button>
+    </div>`);
+  $('tpl-content').value=t.content;$('tpl-buttons').value=t.buttons;
+  ['tpl-content','tpl-buttons'].forEach(k=>$(k).addEventListener('input',()=>{clearTimeout(TPL_TIMER);TPL_TIMER=setTimeout(previewTpl,300)}));
+  previewTpl();
+}
+function putParam(key){
+  const el=$(TPL_FIELD);
+  el.setRangeText('{'+key+'}',el.selectionStart,el.selectionEnd,'end');
+  el.focus();DIRTY=true;previewTpl();
+}
+function tplForm(){return {scope:$('tpl-scope').value,content:$('tpl-content').value,buttons:$('tpl-buttons').value}}
+async function previewTpl(){
+  const seq=++TPL_SEQ;
+  if(!$('tpl-content').value.trim())return $('tpl-preview').innerHTML='<div class="empty">还没写内容</div>';
+  const r=await api('/at_all/template/preview','POST',tplForm());
+  if(seq!==TPL_SEQ||!$('tpl-preview'))return;          /* 又改了，或弹窗里已经是别的 */
+  if(!r.success)return show($('tpl-error'),false,esc(r.error||'预览失败'));
+  $('tpl-preview').innerHTML=bubble(r.preview);$('tpl-error').className='result';
+}
+async function saveTpl(btn){
+  const orig=btn.dataset.orig;
+  setBusy(btn,true);
+  const r=await api('/at_all/template/save','POST',{orig,name:$('tpl-name').value,...tplForm()});
+  setBusy(btn,false,'保存');
+  if(!r.success)return show($('tpl-error'),false,esc(r.error||'保存失败'));
+  applyAtAll(r);closeModal(true);toast('模板已保存');
+}
+async function delTpl(name){
+  if(!confirm('删除模板「'+name+'」？已经约好的不受影响。'))return;
+  if(applyAtAll(await api('/at_all/template/delete','POST',{name}),'删除失败'))toast('已删除模板');
 }
 
 /* ==================== 数据文件 ==================== */
@@ -762,9 +976,7 @@ async function loadFiles(){
 async function viewFile(path){
   const r=await api('/file?path='+encodeURIComponent(path));
   if(!r.success)return toast(r.error||'读取失败');
-  $('modal-title').textContent=path;
-  $('modal-body').innerHTML=`<pre class="raw">${esc(r.content||'(空文件)')}</pre>`;
-  $('modal-mask').classList.add('show');
+  openModal(path,`<pre class="raw">${esc(r.content||'(空文件)')}</pre>`);
 }
 async function delFile(path,isBackup){
   const tip=!isBackup?('删除 '+path+' ？')
@@ -775,8 +987,8 @@ async function delFile(path,isBackup){
   toast(r.success?'已删除':(r.error||'删除失败'));
   loadFiles();
 }
-function closeModal(){$('modal-mask').classList.remove('show')}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+$('modal-body').addEventListener('input',()=>{DIRTY=true});
 
 $('provider_id').onchange=()=>{CFG.model='';fillModelOptions()};
 loadConfig();loadRecords();

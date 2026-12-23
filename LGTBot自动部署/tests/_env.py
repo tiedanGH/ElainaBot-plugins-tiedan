@@ -9,7 +9,8 @@
 2. 插件的 DATA_DIR 是模块级常量, 指向插件目录下的 data/ —— 任何一次 store.init()
    或 config.all_config() 都会凭空造出那个目录。store 与 config 都用
    ``from .config import DATA_DIR`` 绑了各自的副本, 所以两个都要改指到沙箱,
-   store 里由 DATA_DIR 拼出的路径常量 (import 时就算好了) 也得逐个覆盖。
+   store 里由 DATA_DIR 拼出的路径常量 (import 时就算好了) 也一起改 —— 按前缀找, 不列清单:
+   清单漏掉一个新加的常量, 测试就会写进测试环境真实的 data/。
 
 宿主框架用空壳 stub 掉, 不拉起整个框架。
 """
@@ -34,13 +35,6 @@ FIXTURES = os.path.join(HERE, 'fixtures')
 
 SANDBOX = tempfile.mkdtemp(prefix='lgtdeploy_test_')
 atexit.register(shutil.rmtree, SANDBOX, ignore_errors=True)
-
-_STORE_PATHS = {
-    'RECORDS_FILE': 'records.jsonl', 'PERMS_FILE': 'permissions.json',
-    'REVIEWS_DIR': 'reviews', 'ARCHIVES_DIR': 'archives', 'STAGING_DIR': 'staging',
-    'BACKUPS_DIR': 'backups', 'DIAG_DIR': 'diagnostics', 'REPORTS_DIR': 'reports',
-    'PENDING_DIR': 'pending',
-}
 
 
 def _mod(name, **attrs):
@@ -83,10 +77,10 @@ def boot(*names):
     cfg._CONFIG_FILE = os.path.join(SANDBOX, 'config.yaml')
     cfg._cache = None
     store = importlib.import_module(PKG + '.app.store')
-    store.DATA_DIR = SANDBOX
-    for attr, rel in _STORE_PATHS.items():
-        if hasattr(store, attr):
-            setattr(store, attr, os.path.join(SANDBOX, rel))
+    real = store.DATA_DIR
+    for attr, v in list(vars(store).items()):
+        if isinstance(v, str) and (v == real or v.startswith(real + os.sep)):
+            setattr(store, attr, SANDBOX + v[len(real):])
     mods = []
     for n in names:
         m = importlib.import_module(PKG + '.app.' + n)

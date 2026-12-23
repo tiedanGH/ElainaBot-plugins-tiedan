@@ -19,8 +19,8 @@ import zipfile
 
 import _env
 
-store, config, deploy, flow, compilemod, review, report = _env.boot(
-    'store', 'config', 'deploy', 'flow', 'compile', 'review', 'report')
+store, config, deploy, flow, compilemod, review, report, announce, templates = _env.boot(
+    'store', 'config', 'deploy', 'flow', 'compile', 'review', 'report', 'announce', 'templates')
 ck = _env.Checker()
 store.init()
 
@@ -377,6 +377,100 @@ for arg, user, why in ((U + '没传过', 'u1', '没有上传记录'), (f'{U}..x'
     s = len(SENT)
     recompile(arg, user)
     none_of(f'{why} → 不复述', s, U, arg)
+
+print('\n[4b] /announce: @全体 里只有服务器上 mygame.cc 的原文 (1.21.0)')
+config.update({'at_all_enabled': True, 'at_all_group': 'G' * 32})
+API, BODIES, TOLD = {}, [], []
+
+
+async def fake_at_all(cfg, method, path, payload=None, params=None, timeout=20):
+    if payload:
+        BODIES.append(payload)
+    return API.get(path.rsplit('/', 1)[-1]) or {'ok': True, 'code': '', 'status': 200, 'data': {'task_id': 'T1'}}
+
+
+async def fake_tell(item, text):
+    SENT.append(text)
+    return True
+
+
+def at_all(arg, user='u1'):
+    saved, flow._spawn = flow._spawn, lambda coro: coro.close()
+    try:
+        asyncio.run(announce.handle(Ev(user), arg))
+    finally:
+        flow._spawn = saved
+
+
+def on_server(name, title, verdict):
+    os.makedirs(os.path.join(GAMES, name), exist_ok=True)
+    with open(os.path.join(GAMES, name, 'mygame.cc'), 'w', encoding='utf-8') as f:
+        f.write(f'.name_ = "{title}", .developer_ = "作者", .description_ = "过审简介",\n')
+    store.perm_set(name, 'u1', U + '绑定人昵称')
+    store.add_record({'id': 'ann-' + name, 'stage': 'deployed', 'deploy_name': name, 'mode': 'archive',
+                      'verdict': verdict, 'compile': {'ok': True}, 'username': U, 'filename': U + '.zip',
+                      'game_name': U + '模型名', 'game_desc': U + '模型写的简介', 'time': '2026-12-24 15:00:00'})
+
+
+announce._call, announce._tell = fake_at_all, fake_tell
+on_server('annok', '过审名', 'pass')
+on_server('annskip', U + '没审过的名字', 'skip')
+for arg, user, why in ((U, 'u1', '目录不存在'), (f'{U}..x', 'u1', '名字不合法'), (f'annok {U}', 'u1', '参数不对'),
+                       (f'annok {U} 20:00', 'u1', '模板号不对'), (f'annok 1 {U}', 'u1', '时间不对'),
+                       ('annok', 'u9', '别人的目录'), ('annskip', 'u1', '审核关着时传的')):
+    s = len(SENT)
+    at_all(arg, user)
+    none_of(f'{why} → 不复述', s)
+s = len(SENT)
+at_all('annok')
+none_of('预览里没有模型写的名字和简介', s)
+ck('  有的是 mygame.cc 原文', any('过审名' in m and '过审简介' in m for m in new(s)), new(s))
+API['list'] = {'ok': False, 'code': 'http', 'status': 500, 'data': {'error': U + '接口报错原文'}}
+s = len(SENT)
+at_all('annok 1 20:00')
+none_of('接口报错 → 不带原文', s)
+API.clear()
+s = len(SENT)
+at_all('annok 1 20:00')
+none_of('预约成功', s)
+ck('  发给 LGTBot 的正文和按钮也没有', BODIES and U not in str(BODIES), BODIES)
+API['list'] = {'ok': True, 'code': '', 'status': 200, 'data': {'history': [
+    {'task_id': 'T1', 'sent': False, 'detail': 'QQ 拒绝了这条消息（错误码 304023）'}]}}
+announce._CHECK_AFTER = -10 ** 9
+s = len(SENT)
+asyncio.run(announce._watch('annok', 'T1'))
+none_of('没发成的通知', s)
+ck('  带上了 LGTBot 给的原因', '304023' in new(s)[0], new(s))
+API.clear()
+every = ['{%s}' % p[0] for p in templates.PARAMS]
+store.save_templates({'全用上': {'scope': 'all', 'content': ' '.join(every), 'buttons': [[{'text': x} for x in every]]}})
+s = len(SENT)
+at_all('annok')
+at_all('annok 1 20:00')
+none_of('模板用上全部参数', s)
+ck('  每个参数都有值, 发给 LGTBot 的也没有昵称和模型写的字', '全用上' in new(s)[-1] and U not in str(BODIES[-1])
+   and '{' not in BODIES[-1]['content'] and '过审名' in BODIES[-1]['content'], (new(s), BODIES[-1]))
+
+
+async def reply_image(self, img, text=''):
+    SENT.extend((img.decode(), text))
+    return {'id': 'M'}
+
+
+store.at_all_clear('annok')
+Ev.reply_image, real_draw = reply_image, announce.preview.draw
+announce.preview.draw = lambda *a: repr(a).encode()         # 图里画的字也当成一条消息来查
+s = len(SENT)
+at_all('annok')
+none_of('模板画成图发: 图里的字与配的文字', s)
+ck('  发的确实是图', len(new(s)) == 2 and '过审名' in new(s)[0] and '模板见图' in new(s)[1], new(s))
+del Ev.reply_image
+announce.preview.draw = real_draw
+on_server(U + '目录', '名字', 'skip')
+s = len(SENT)
+at_all('')
+none_of('列自己的游戏: 没过审的目录名不报', s)
+ck('  过审的照列', 'annok' in new(s)[0] and '另有 2 个' in new(s)[0], new(s))
 
 print('\n[5] 兜底: 整轮下来')
 ck(f'共 {len(SENT)} 条群消息, 没审过的探针一条都没有', not [m for m in SENT if U in m],

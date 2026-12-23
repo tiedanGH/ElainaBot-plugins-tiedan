@@ -66,8 +66,9 @@ HELP_KEYWORDS = ('help', '帮助', 'list', '列表')
 
 
 def usage() -> str:
-    """帮助文案 (必需文件清单实时取自配置)。"""
-    required = config.all_config().get('required_files') or []
+    """帮助文案 (必需文件清单、@全体 开没开实时取自配置)。"""
+    cfg = config.all_config()
+    required = cfg.get('required_files') or []
     lines = [
         '📋 lgtbot 文件上传指令帮助',
         '',
@@ -81,6 +82,8 @@ def usage() -> str:
         '/compile <文件夹名>',
         '-> 打包下载 lgtbot 下的游戏目录',
         '/download <文件夹名>',
+        *(['-> 预约 @全体 宣传游戏',
+           '/ann [文件夹名]'] if cfg.get('at_all_enabled') else []),
         '',
         '🔸上传需引用一条群文件消息, 审核通过后自动落地',
         '🔸压缩包: 解压至 lgtbot 下的同名文件夹, 重名文件夹直接替换',
@@ -266,6 +269,36 @@ def cancel_all():
     _busy = False
 
 
+# ==================== 到期清理 ====================
+
+_ROTATE_EVERY, _ROTATE_RETRY = 86400, 600
+
+
+async def _rotate():
+    """审核记录与各种留档只留 store.KEEP_DAYS 天: 加载时清一次, 之后每天一次。
+
+    有上传在跑就过会儿再来: 早年的备份里可能有 .py, 删掉它会让框架热重载本插件 (见 main.py),
+    正在跑的任务就断了。"""
+    while True:
+        if _busy:
+            await asyncio.sleep(_ROTATE_RETRY)
+            continue
+        try:
+            records, keep = store.prune_records()
+            files = await asyncio.to_thread(store.prune_files, keep)
+        except Exception as e:  # noqa: BLE001 — 清理失败不影响别的, 明天再来
+            log.warning(f'清理过期记录失败: {type(e).__name__}: {e}')
+        else:
+            if records or files:
+                log.info(f'🧹 已清理 {store.KEEP_DAYS} 天以前的审核记录 {records} 条、留档与备份 {files} 份')
+        await asyncio.sleep(_ROTATE_EVERY)
+
+
+def start():
+    """插件加载时调用 (在事件循环里)。"""
+    _spawn(_rotate())
+
+
 # ==================== 流程 ====================
 
 async def _run(event, cfg: dict, ref: dict, target: dict, folder: str,
@@ -312,6 +345,11 @@ async def _run(event, cfg: dict, ref: dict, target: dict, folder: str,
         'elapsed': 0.0,
         '_started': time.time(),
     }
+    # 换了昵称的, 名下的绑定跟着改 (权限页按人显示); 写不进去也不耽误上传
+    try:
+        store.perm_rename(record['user_id'], record['username'])
+    except OSError as e:
+        log.warning(f'更新绑定里的昵称失败: {e}')
     try:
         await _pipeline(event, cfg, ref, record, target, folder, force)
     except asyncio.CancelledError:
@@ -962,6 +1000,12 @@ async def _report_compile(event, cfg: dict, record: dict, result: dict, game: st
     # 老游戏更新走热更新, 不需要重启, 也就不请求。
     restart = None
     if result.get('ok') and record.get('is_new'):
+        # @全体 宣传要等重启后、游戏真能玩了才开放 (见 announce._waiting), 先记下编译好的时刻。
+        # 必须排在请求重启之前: 没有对局时 LGTBot 一收到请求就换进程, 排后面可能来不及写
+        try:
+            store.at_all_wait_restart(game)
+        except OSError as e:
+            log.warning(f'「{game}」没记下要等重启, 现在就能预约 @全体: {e}')
         restart = await compilemod.request_planned_restart(cfg, _restart_reason(record, game))
         record['restart'] = {k: restart.get(k) for k in _RESTART_RECORD_KEYS}
         notes.append('## 计划重启请求\n' + compilemod.describe_restart(restart))

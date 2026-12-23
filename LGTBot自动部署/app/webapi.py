@@ -1,4 +1,4 @@
-"""Web 面板路由 /api/ext/lgtbotdeploy/* — 配置、审核记录、目录权限、数据文件浏览。
+"""Web 面板路由 /api/ext/lgtbotdeploy/* — 配置、目录权限、@全体、审核记录、数据文件浏览。
 
 路由由框架 register_route 动态查表执行, 插件热重载即时生效, 卸载时框架自动
 注销, 无需手动清理。默认 auth=True: 请求需带后台登录 token。
@@ -12,7 +12,7 @@ from aiohttp import web
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.web_pages import register_route
 
-from . import central, config, deploy, review, store
+from . import announce, central, config, deploy, review, store, templates
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -34,6 +34,12 @@ def register_routes():
     register_route('GET', PREFIX + '/perms', _get_perms)
     register_route('POST', PREFIX + '/perms/save', _save_perm)
     register_route('POST', PREFIX + '/perms/delete', _delete_perm)
+    register_route('GET', PREFIX + '/at_all', _get_at_all)
+    register_route('POST', PREFIX + '/at_all/sync', _sync_at_all)
+    register_route('POST', PREFIX + '/at_all/reset', _reset_at_all)
+    register_route('POST', PREFIX + '/at_all/template/preview', _preview_template)
+    register_route('POST', PREFIX + '/at_all/template/save', _save_template)
+    register_route('POST', PREFIX + '/at_all/template/delete', _delete_template)
     register_route('GET', PREFIX + '/files', _get_files)
     register_route('GET', PREFIX + '/file', _get_file)
     register_route('POST', PREFIX + '/file/delete', _delete_file)
@@ -109,12 +115,16 @@ async def _get_models(request: web.Request):
 
 # ==================== 审核记录 ====================
 
+_PAGE = 100
+
+
 async def _get_records(request: web.Request):
+    """一页记录 (从 ``offset`` 起, 新的在前) + 全部记录的统计。"""
     try:
-        limit = min(max(int(request.query.get('limit', 200)), 1), 1000)
+        offset = max(int(request.query.get('offset', 0)), 0)
     except ValueError:
-        limit = 200
-    records = store.list_records(limit)
+        offset = 0
+    records = store.list_records()
     # 「未通过」与「需人工处理」互斥, 与列表里的 verdictPill 同一口径:
     # 异常兜底的 reject (manual=True, 如审核服务不可用) 只算需人工, 不算未通过 ——
     # 那不是模型给出的明确判定, 混进去会让「未通过」虚高、两块统计还重复计数。
@@ -129,8 +139,8 @@ async def _get_records(request: web.Request):
                         if r.get('verdict') == 'reject' and not _manual(r)),
         'manual': sum(1 for r in records if _manual(r)),
     }
-    return web.json_response({'success': True, 'records': records, 'stats': stats,
-                              'labels': review.CATEGORY_LABELS,
+    return web.json_response({'success': True, 'records': records[offset:offset + _PAGE], 'stats': stats,
+                              'keep_days': store.KEEP_DAYS, 'labels': review.CATEGORY_LABELS,
                               'criteria_labels': review.criteria_label_map()})
 
 
@@ -183,12 +193,24 @@ async def _clear_records(request: web.Request):
 
 # ==================== 目录更新权限 ====================
 
+def _perms_ok():
+    """按用户归类的全部绑定, 每个目录带上 @全体 机会的状态 (面板按它上色)。"""
+    marks = store.at_all_items()
+    users = store.perm_users()
+    for u in users:
+        for g in u['games']:
+            g['at_all'] = announce.mark(marks.get(g['folder'], {}))
+    return web.json_response({'success': True, 'users': users})
+
+
 async def _get_perms(request: web.Request):
-    return web.json_response({'success': True, 'perms': store.perm_list()})
+    return _perms_ok()
 
 
 async def _save_perm(request: web.Request):
-    """新增/修改绑定: {folder, user_id, username}。folder 名按部署同一套规则校验。"""
+    """新增/修改绑定: {folder, user_id, username}。folder 名按部署同一套规则校验。
+
+    弹窗里动过 @全体 权限的, 另带 ``at_all_used`` (见 announce.set_used): 改不了就什么都不存。"""
     body = await _json(request)
     folder = str(body.get('folder') or '').strip()
     user_id = str(body.get('user_id') or '').strip()
@@ -197,8 +219,11 @@ async def _save_perm(request: web.Request):
         return web.json_response({'success': False, 'error': f'目录{err}'})
     if not user_id:
         return web.json_response({'success': False, 'error': '用户 openid 为空'})
+    err = announce.set_used(folder, bool(body['at_all_used'])) if 'at_all_used' in body else ''
+    if err:
+        return web.json_response({'success': False, 'error': err})
     store.perm_set(folder, user_id, str(body.get('username') or ''))
-    return web.json_response({'success': True, 'perms': store.perm_list()})
+    return _perms_ok()
 
 
 async def _delete_perm(request: web.Request):
@@ -206,7 +231,48 @@ async def _delete_perm(request: web.Request):
     ok = store.perm_delete(str(body.get('folder') or '').strip())
     if not ok:
         return web.json_response({'success': False, 'error': '该目录没有绑定记录'})
-    return web.json_response({'success': True, 'perms': store.perm_list()})
+    return _perms_ok()
+
+
+# ==================== @全体 ====================
+
+def _at_all_ok(err: str = '', **extra):
+    """「@全体」页的数据; 有错误时也带上 —— 账可能已经变了 (想取消的那条其实刚发出去)。"""
+    return web.json_response({'success': not err, 'error': err, **announce.overview(), **extra})
+
+
+async def _get_at_all(request: web.Request):
+    return _at_all_ok()
+
+
+async def _sync_at_all(request: web.Request):
+    """跟 LGTBot 对一遍还没出结果的预约, 另带各种结果的条数 ``count``。"""
+    return _at_all_ok(count=await announce.sync())
+
+
+async def _reset_at_all(request: web.Request):
+    """取消某个目录的预约, 或提前放开等重启的新游戏: {folder}。"""
+    body = await _json(request)
+    return _at_all_ok(await announce.reset(str(body.get('folder') or '').strip()))
+
+
+async def _preview_template(request: web.Request):
+    """编辑时的预览 (只校验、用示例参数填一遍, 不保存): {scope, content, buttons}。"""
+    body = await _json(request)
+    tpl, err = templates.parse(body.get('scope'), body.get('content'), body.get('buttons'))
+    return web.json_response({'success': False, 'error': err} if err
+                             else {'success': True, 'preview': templates.preview(tpl)})
+
+
+async def _save_template(request: web.Request):
+    """新增 / 修改模板: {orig, name, scope, content, buttons}, orig 是改名前的名字, 空 = 新增。"""
+    body = await _json(request)
+    return _at_all_ok(templates.save(*(body.get(k) for k in ('orig', 'name', 'scope', 'content', 'buttons'))))
+
+
+async def _delete_template(request: web.Request):
+    body = await _json(request)
+    return _at_all_ok(templates.delete(body.get('name')))
 
 
 # ==================== 数据文件 ====================

@@ -7,6 +7,24 @@
     /upload help               查看指令帮助
     /compile <文件夹名>         重新编译 (仅上次是临时性编译失败时可用, 无需重传)
     /download <文件夹名>        把 lgtbot 下的游戏目录打包成 zip 发回 (主人私聊也能用)
+    /announce [<文件夹名> [<模板号> <时间> | cancel]]
+                               给自己的游戏预约一次 @全体 宣传 (每个游戏 1 次, 面板开启后可用),
+                               不带参数列出自己哪些游戏还没用过; 简写 /ann、/宣传
+
+@全体 宣传 (app/announce.py): 每个绑定了用户的目录有 1 次, 老游戏也有, 长期有效; 用没用过
+记在 data/at_all.json (没有记录就是没用过), 权限管理页用颜色标出来, 管理员也能在那里移除某个
+游戏的权限 (记成已使用) 或把用过的加回来。绑定的用户从管理员维护的模板 (app/templates.py, 面板
+「@全体」页增删改) 里选一个、填 9:00–22:00 之间的时间, 到点由 LGTBot 发到面板配的那一个群,
+下面带什么按钮由模板定 (默认是「开始游戏」和「查看规则」)。不能选日期: 今天过了就明天, 那天有人
+约了 (或离上一次不够「最少隔几天」) 就往后顺延, 最远 7 天。模板预览画成一张图发 (app/preview.py,
+要 Pillow 和中文字体, 与 LGTBot 出图用的一样; 缺了就发文字版)。
+不收上传者写的文字: 填进模板的是服务器上 mygame.cc 里的游戏名、简介、开发者原文, 随游戏包审过
+(force 是主人本人发起, 算人工审过); 关闭审核时上传的要先正常过审一次; 简介里带链接、号码的
+那一行不发 —— 审核标准没有专门查引流, 而 @全体 发出去撤不回来。
+新游戏要等 LGTBot 重启、真能玩了才能约 (重启会换掉整个进程, 插件热重载不会, 靠挂在 sys 上的
+记号分辨)。走 LGTBot 的 @全体 接口 (2.20.8 起), 地址与 token 沿用编译接口的; 过了发送时间
+11 分钟再查一次 (面板上也能随时手动同步), 发成功才算用掉, 没发成或被取消就还回去并告诉约的人。
+约过的、发过的都记在 data/at_all_log.json, 面板「@全体」页能看。
 
 打包下载 (app/download.py): 所有人可用 —— 主人哪儿都能用, 其他人只在「生效范围」的群里;
 上传目录下的每个游戏目录 (上游自带的、别人传的) 对这些群里的人都是公开的。走框架
@@ -210,7 +228,12 @@ echo 分类 —— 与单文件模式摘掉 origin 同一套机制, 关了就真
 目录更新权限 (data/permissions.json): 新游戏上传成功 (审核通过) 自动把目录绑定给
 上传者, 此后仅绑定用户可更新该目录, 其他用户直接报权限不足且不进审核; force 不受限
 也不触发绑定。新游戏编译器报错被整个移除时绑定一并收回 (游戏从没上线, 名字不该一直
-占着); 临时性失败暂存期间绑定保留。面板「权限管理」页可增删改。
+占着); 临时性失败暂存期间绑定保留。面板「权限管理」页按用户汇总, 可增删改, 并标出哪些游戏还没
+用过 @全体; 昵称每人只有一个, 上传时发现换了就一起更新。
+
+保留期限 (store.KEEP_DAYS = 90 天, 不限条数): 加载时与此后每天各清理一次 (flow._rotate), 过期的
+审核记录、审核留档、原压缩包、报告页、诊断、待重编暂存与备份一起删, 到没到期看名字里的时间。
+只有一种记录过期也留着: 关闭审核时上传、之后没再审过的 —— 全靠它认出服务器上那份内容没人看过。
 
 审核走框架 LLM 中央模块 (modules/ai_llm, 见 app/central.py): 接口地址、API Key、
 模型目录、优先级与故障切换统一由该模块管理, 与 AI 开发插件 / AI 聊天陪伴共用同一套
@@ -219,7 +242,7 @@ echo 分类 —— 与单文件模式摘掉 origin 同一套机制, 关了就真
 安装 / 未启用 / 无可用接口时按「需人工处理」收尾且不触发重试 (重试救不了配置问题)。
 
 配置与记录: 后台侧边栏「LGTBot 自动部署」页 (上传目录 / 审核模型 / 编译密钥 / 报告外链 / 群聊 /
-通知人员 / 审核记录 / 权限管理 / 数据文件浏览)。审核记录每条可一键下载留档: 审核留档 md,
+通知人员 / 权限管理 / @全体 / 审核记录 / 数据文件浏览)。审核记录每条可一键下载留档: 审核留档 md,
 外加上传原件 (开着「留档原压缩包」时才有); 接口只收记录号、只发记录里登记过的那两份文件。
 """
 
@@ -229,13 +252,13 @@ from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
 
-from .app import config, download, flow, store, webapi
+from .app import announce, config, download, flow, store, webapi
 
 __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
     'description': '/upload 引用群文件上传到 lgtbot 目录, 自动内容审核 + 请求编译 + 目录权限管理',
-    'version': '1.20.1',
+    'version': '1.21.0',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -286,6 +309,15 @@ async def cmd_download(event, match):
     await download.handle(event, (match.group(1) or '').strip())
 
 
+# @全体 宣传: 只有目录绑定的用户能用, 由 announce.handle 把关。
+# 两个简写必须带斜杠: 「宣传 一下这个游戏」「ann」都是群里平常会打的字
+@handler(r'^(?:/?announce|/ann|/宣传)(?:\s+([\s\S]+))?$', name='LGTBot@全体宣传',
+         desc='/announce [文件夹名] — 给自己的游戏预约一次 @全体 宣传 (每个游戏 1 次), 简写 /ann、/宣传',
+         group_only=True, ignore_at_check=True, priority=5, block=True)
+async def cmd_announce(event, match):
+    await announce.handle(event, (match.group(1) or '').strip())
+
+
 @on_load
 async def _on_load():
     store.init()
@@ -299,6 +331,8 @@ async def _on_load():
         icon=_ICON,
         html_file=_HTML_PATH,
     )
+    flow.start()
+    announce.start()
     log.info('LGTBot 自动部署插件已加载')
 
 
