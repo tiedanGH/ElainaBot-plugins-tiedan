@@ -38,7 +38,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 游戏问答',
     'author': '铁蛋',
     'description': '@机器人提问 LGTBot 游戏规则与结算，AI 现场检索源码后作答',
-    'version': '1.10.7',
+    'version': '1.11.0',
     'license': 'MIT',
 }
 
@@ -165,6 +165,21 @@ def _scene_allowed(event, current: dict) -> bool:
         return not allowed or str(event.group_id) in allowed
     if getattr(event, 'is_direct', False):
         return bool(current.get('direct_enabled'))
+    return False
+
+
+async def _enabled_or_notify(event, current: dict) -> bool:
+    """插件和当前场景都启用着返回 True；没启用就回一句提示，返回 False。"""
+    if not current.get('enabled'):
+        text = config.DISABLED_REPLY
+    elif not _scene_allowed(event, current):
+        text = (config.GROUP_DISABLED_REPLY if getattr(event, 'is_group', False)
+                else config.DIRECT_DISABLED_REPLY)
+    else:
+        return True
+    # 全量群里没 @ 的指令可能是在叫别的 bot，没启用就别插嘴
+    if _at_ok(event):
+        await _reply(event, text)
     return False
 
 
@@ -1266,6 +1281,8 @@ async def cleanup() -> None:
 )
 async def help_command(event, _match) -> None:
     current = config.load()
+    if not await _enabled_or_notify(event, current):
+        return
     catalog = await asyncio.to_thread(games.search, current, '')
     mode = str(current.get('trigger_mode') or 'at')
     trigger = {
@@ -1300,6 +1317,8 @@ async def help_command(event, _match) -> None:
 )
 async def clear_command(event, _match) -> None:
     """只清**自己**的。全体重置在面板上，不开放给群友。"""
+    if not await _enabled_or_notify(event, config.load()):
+        return
     deleted = await asyncio.to_thread(store.clear, _scope(event))
     if not deleted:
         await _reply(event, '你本来就没有正在进行的追问上下文。')
@@ -1318,6 +1337,8 @@ async def clear_command(event, _match) -> None:
 )
 async def games_command(event, match) -> None:
     current = config.load()
+    if not await _enabled_or_notify(event, current):
+        return
     keyword = str(match.group(1) or '')
     items = await asyncio.to_thread(games.search, current, keyword)
     if not items:
@@ -1341,9 +1362,9 @@ async def games_command(event, match) -> None:
 )
 async def prefix_command(event, match) -> None:
     current = config.load()
-    if not current.get('enabled') or str(current.get('trigger_mode')) == 'at':
+    if str(current.get('trigger_mode')) == 'at' or getattr(event, 'is_bot', False):
         return
-    if getattr(event, 'is_bot', False) or not _scene_allowed(event, current):
+    if not await _enabled_or_notify(event, current):
         return
     await _maybe_prune(current)
     await _answer(event, str(match.group(1) or '').strip())
@@ -1368,9 +1389,7 @@ async def at_message(event, match) -> None:
     这么做的（mod/dispatcher.py 里同样强制复查一次）。
     """
     current = config.load()
-    if not current.get('enabled') or str(current.get('trigger_mode')) == 'prefix':
-        return
-    if getattr(event, 'is_bot', False) or not _scene_allowed(event, current):
+    if str(current.get('trigger_mode')) == 'prefix' or getattr(event, 'is_bot', False):
         return
     # 群里必须冲着机器人来。判据见 _at_ok —— 只对全量事件卡 is_at_self，
     # 对 GROUP_AT_MESSAGE_CREATE 硬卡会误挡（payload 不一定带 mentions）。
@@ -1379,6 +1398,9 @@ async def at_message(event, match) -> None:
         return
     question = str(match.group(1) or '').strip()
     if not question or question.startswith('/'):
+        return
+    # 要排在 / 判断之后，否则发给别的插件的指令也会收到「未启用」
+    if not await _enabled_or_notify(event, current):
         return
     await _maybe_prune(current)
     await _answer(event, question)

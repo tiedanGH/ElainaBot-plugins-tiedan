@@ -37,6 +37,7 @@ python tests/test_drawing.py       # 单独跑一个
 | `test_moderation.py`   | 入口 / 出口拦截话术分开、必填文案清空恢复默认                                                   |
 | `test_conflict.py`     | 同 bot 冲突检测：照框架真实语义模拟插件作用域，过滤后的空列表不能当成「没绑」                                  |
 | `test_context.py`      | 清空指令写法、只清自己、全体重置不动运营数据、面板三种口径                                              |
+| `test_triggers.py`     | 触发与启用开关：没启用时提问与指令都回对应话术、全量群必须 @、不该开口时静默                                    |
 | `test_sandbox.py`      | 只读沙箱的越界拒绝、默认范围不含 LGTBot 的 data/                                            |
 | `test_repo_hygiene.py` | tests/ 不同步、插件目录无散落 `.py`                                                   |
 
