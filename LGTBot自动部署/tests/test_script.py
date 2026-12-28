@@ -115,7 +115,8 @@ def handle(filename, argline='demo', force=False):
     saved = (flow.config.all_config, flow.quoted.extract_file_ref, flow._spawn,
              flow.store.perm_get)
     flow.config.all_config = lambda refresh=False: CFG
-    flow.quoted.extract_file_ref = lambda e, allow_any=False: {'url': 'u', 'filename': filename}
+    flow.quoted.extract_file_ref = lambda e, allow_any=False: {
+        'url': 'u', 'filename': filename, 'source': 'attachment'}
     flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
     flow.store.perm_get = lambda g: {'user_id': 'U1', 'username': 'x'}
     try:

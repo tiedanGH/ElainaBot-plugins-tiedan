@@ -164,15 +164,16 @@ def run_cancel(stage, fname, data, is_new=True):
                                             TARGET, '', False, is_new)))
 
 
-def handle(filename, argline='', user='u1', force=False):
-    saved = (flow.quoted.extract_file_ref, flow._spawn)
+def handle(filename, argline='', user='u1', force=False, own=True):
+    saved = (flow.quoted.extract_file_ref, flow.quoted.is_own, flow._spawn)
     spawned = []
     flow.quoted.extract_file_ref = lambda e, allow_any=False: {'url': 'u', 'filename': filename}
+    flow.quoted.is_own = lambda e, ref: asyncio.sleep(0, own)
     flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
     try:
         asyncio.run(flow.handle(Ev(user), argline, force))
     finally:
-        flow.quoted.extract_file_ref, flow._spawn = saved
+        flow.quoted.extract_file_ref, flow.quoted.is_own, flow._spawn = saved
         flow._busy = False
     return spawned
 
@@ -197,6 +198,10 @@ for fname, argline, why in ((f'.{U}', 'demo', '隐藏文件'), (f'{U}.py', 'demo
     s = len(SENT)
     handle(fname, argline)
     none_of(f'{why} → 不复述名字', s)
+for own, why in ((False, '文件是别人发的 (1.22.0)'), (None, '认不出是谁发的')):
+    s = len(SENT)
+    handle(f'{U}.zip', own=own)
+    none_of(f'{why} → 不复述文件名, 也不提发文件的人', s)
 os.makedirs(os.path.join(GAMES, U), exist_ok=True)
 store.perm_set(U, 'someone', U + '绑定人昵称')
 s = len(SENT)

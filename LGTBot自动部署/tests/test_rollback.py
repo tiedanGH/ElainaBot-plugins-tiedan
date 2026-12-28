@@ -377,7 +377,7 @@ ck('  群消息: 新代码已暂存 + /compile', any('新代码已暂存' in m a
 spawned = []
 flow._spawn = lambda coro: (spawned.append(1), coro.close())
 flow.quoted.extract_file_ref = lambda event, allow_any=True: {
-    'filename': 'e_held.zip', 'url': 'http://x', 'source': 'quote'}
+    'filename': 'e_held.zip', 'url': 'http://x', 'source': 'attachment'}
 other = Ev('u2')
 asyncio.run(flow.handle(other, ''))
 ck('  暂存期间别人传同名 → 权限不足', any('权限不足' in m for m in other.sent) and not spawned,

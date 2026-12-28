@@ -64,7 +64,8 @@ def handle(filename, argline='', user='u1', force=False):
     """跑 handle(); 返回 (这次新发的消息, 是否起了后台任务 = 是否去下载)。"""
     saved = (flow.quoted.extract_file_ref, flow._spawn)
     spawned = []
-    flow.quoted.extract_file_ref = lambda e, allow_any=False: {'url': 'u', 'filename': filename}
+    flow.quoted.extract_file_ref = lambda e, allow_any=False: {
+        'url': 'u', 'filename': filename, 'source': 'attachment'}
     flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
     s = len(SENT)
     try:

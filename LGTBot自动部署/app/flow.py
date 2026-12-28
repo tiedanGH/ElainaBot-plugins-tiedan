@@ -21,6 +21,7 @@ force 由主人本人发起, 完成后不再 @ 通知部署人员。
     任何时候都不进群, 详见「结论输出」一节开头。网页报告与后台照常展示。
   · 指令**所有人可执行**, 但只在 config.allowed_groups 列出的群里生效;
     其它群一律静默 (只记日志), 避免把提示刷到无关群。
+  · 只能上传自己发的群文件 (quoted.is_own), force 不受限。
   · 收到文件后**先回一条确认消息**再进入审核 —— 让上传者立刻知道服务在线;
     这条消息里不写任何审核细节。
   · 审核 + 部署放到后台任务里跑: 框架对 handler 有 300 秒硬超时, 而一次
@@ -85,7 +86,7 @@ def usage() -> str:
         *(['-> 预约 @全体 宣传游戏',
            '/ann [文件夹名]'] if cfg.get('at_all_enabled') else []),
         '',
-        '🔸上传需引用一条群文件消息, 审核通过后自动落地',
+        '🔸上传需引用一条自己发的群文件消息, 审核通过后自动落地',
         '🔸压缩包: 解压至 lgtbot 下的同名文件夹, 重名文件夹直接替换',
         '🔸新游戏的目录名就是压缩包名, 必须全部小写 (小写字母、数字、下划线 _, 不以数字开头)',
         '🔸单文件: 写入 lgtbot 下已存在的指定文件夹, 重名文件直接替换',
@@ -179,6 +180,18 @@ async def handle(event, argline: str, force: bool = False) -> bool:
         saved = store.save_diagnostic(rid, quoted.debug_payload(event))
         log.info(f'未能从引用消息定位文件, 原始载荷已存 {saved or "(保存失败)"}')
         await _send(event, '❌ 未检测到文件, 请引用一条群文件消息后再执行本指令\n发送 /upload help 查看帮助')
+        return False
+
+    # 只能上传自己发的文件: 新游戏的目录会绑给发指令的人, 不拦的话引用别人的包就能占成自己的。
+    # force 不受限: 那是主人的运维操作, 可能要替别人重传
+    own = True if force else await quoted.is_own(event, ref)
+    if own is None:
+        saved = store.save_diagnostic(store.new_record_id(), quoted.debug_payload(event))
+        log.warning(f'认不出引用的文件是谁发的, 原始载荷已存 {saved or "(保存失败)"}')
+        await _send(event, '❌ 未能识别当前文件发送人, 请将文件重新发到群里再引用')
+        return False
+    if not own:
+        await _send(event, '❌ 只能上传自己发的群文件, 请由发文件的人执行本指令')
         return False
 
     fname = store.safe_filename(ref.get('filename'))

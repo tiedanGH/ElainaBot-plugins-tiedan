@@ -36,6 +36,12 @@ event.reply_file (官方富媒体接口 file_type=4, 群与单聊都可用, 单�
 不在插件目录落盘。框架会把发出的媒体在自己的 data/media/ 里留一份 (网页日志用, 要登录
 面板才能访问, 默认 3 天后自动清理)。
 
+只能上传自己发的文件 (app/quoted.py 的 is_own, force 不受限): 新游戏的目录会绑给发指令的人,
+不拦的话引用别人的包就能占成自己的。QQ 不给被引用消息的发送者, 只给它的索引; 索引里有加密过的
+发送者, 与指令消息自己的索引一比就知道是不是同一个人。对不上的再查框架的消息日志 (本群谁发过
+同名同大小的文件)。两样都认不出 (QQ 改了索引格式, 日志里又没有) 也拒收, 请他把文件重发一次,
+原始载荷存进 data/diagnostics。
+
 内容查重 (app/flow.py): 下载后按 sha256 比对历史记录, 字节完全一致的包**直接拒收**
 且不进审核 —— 内容一个字节没改, 重传不会得出不同结论。提示里给出上次的记录号与
 那次的结果 (无论上次是否过审); 上次那份报告页还在的话一并附上链接 —— 内容一个字节
@@ -258,7 +264,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
     'description': '/upload 引用群文件上传到 lgtbot 目录, 自动内容审核 + 请求编译 + 目录权限管理',
-    'version': '1.21.0',
+    'version': '1.22.0',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -285,7 +291,7 @@ async def cmd_upload_force(event, match):
 
 
 @handler(r'^/?upload(?:\s+([\s\S]+))?$', name='LGTBot部署',
-         desc='/upload [文件夹名] — 引用群文件上传到 lgtbot (审核通过后落地)',
+         desc='/upload [文件夹名] — 引用自己发的群文件上传到 lgtbot (审核通过后落地)',
          group_only=True, ignore_at_check=True, priority=5, block=True)
 async def cmd_upload(event, match):
     await flow.handle(event, (match.group(1) or '').strip())

@@ -10,15 +10,25 @@ QQ 群消息携带引用时, 被引用消息以 dict 形式塞在 ``d.msg_elemen
 同时兼容用户把压缩包直接附在指令消息上的情况 (``event.attachments``)。
 扫描不到文件时, 上层会把 msg_elements/attachments 原样存盘 (data/diagnostics),
 方便在面板里查看真实载荷形状后再调整。
+
+文件是不是发指令的人自己发的, 见 ``is_own``。
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import html
+import json
 import os
 import re
+from datetime import date, timedelta
 
 import aiohttp
+
+from core.base.logger import PLUGIN, get_logger
+
+log = get_logger(PLUGIN, 'LGTBot自动部署')
 
 _URL_KEYS = ('url', 'file_url', 'download_url', 'src', 'link', 'href', 'file_path')
 _NAME_KEYS = ('file_name', 'filename', 'name', 'file_uuid', 'title')
@@ -88,19 +98,21 @@ def _candidate_from_dict(node: dict) -> dict | None:
     return {'url': url, 'filename': name, 'size': size, 'content_type': ctype}
 
 
-def _walk(node, out: list, depth: int = 0):
-    """递归收集所有含 url 的 dict (深度设上限, 防御异常深的载荷)。"""
+def _walk(node, out: list, depth: int = 0, idx: str = ''):
+    """递归收集所有含 url 的 dict (深度设上限, 防御异常深的载荷), 各带上所在那条消息的索引。"""
     if depth > 8:
         return
     if isinstance(node, dict):
+        idx = str(node.get('msg_idx') or idx)
         cand = _candidate_from_dict(node)
         if cand:
-            out.append(cand)
-        for v in node.values():
-            _walk(v, out, depth + 1)
+            out.append({**cand, 'msg_idx': idx})
+        for k, v in node.items():
+            # 里层的是另一条消息, 可能是别人发的: 它自己没带索引时不能沿用外层的
+            _walk(v, out, depth + 1, '' if k == 'msg_elements' else idx)
     elif isinstance(node, list):
         for v in node:
-            _walk(v, out, depth + 1)
+            _walk(v, out, depth + 1, idx)
 
 
 def _score(cand: dict) -> int:
@@ -130,7 +142,7 @@ def extract_file_ref(event, allow_any: bool = False) -> dict | None:
 
     ``allow_any=False`` 时只接受压缩包/二进制附件 (图片、纯链接不算);
     ``allow_any=True`` 时任何候选都可以 (单文件上传场景, 允许图片素材)。
-    返回 ``{url, filename, size, content_type, source}``; 找不到返回 None。
+    返回 ``{url, filename, size, content_type, msg_idx, source}``; 找不到返回 None。
     """
     threshold = 1 if allow_any else 10
     for source, payload in (('quote', getattr(event, 'msg_elements', None)),
@@ -146,6 +158,81 @@ def extract_file_ref(event, allow_any: bool = False) -> dict | None:
         best['source'] = source
         return best
     return None
+
+
+# ==================== 文件是谁发的 ====================
+#
+# QQ 不说被引用的消息是谁发的 (官方的 MsgElement 没有作者字段), 只给它的索引 REFIDX_<base64>。
+# 解开是 96 字节, 每 16 字节各自加密: 第 1 块每条消息都不同, 第 2~3 块是发送者, 其余是群。指令消息
+# 也带着自己的索引, 两边发送者那段相同就是同一个人。
+# 官方没写这个结构, 是拿日志对出来的 (2026-12 核对了 7295 条消息、203 人, 一一对应), 以后可能会变。
+# 所以长度要对 (2026-08 之前是 32 字节, 里面没有发送者), 群那段也要对 (引用的必是本群消息),
+# 有一样不对就不拿它下结论。
+# 不能只靠索引去日志里找原消息: 引用自己发的消息时, 第 1 块一半以上与原消息对不上。
+
+_LOG_DAYS = 7       # 往回查几天的消息日志 (框架默认只留 5 天)
+_LOG_SQL = ("SELECT user_id, reference_id, raw_message FROM log "
+            "WHERE group_id = ? AND direction = 'receive' "
+            "AND (reference_id = ? OR instr(raw_message, ?) > 0)")
+
+
+def _index_parts(idx: str) -> tuple | None:
+    """消息索引里的 (发送者, 群) 两段密文; 不认识的格式返回 None。"""
+    try:
+        raw = base64.b64decode(idx[7:], validate=True) if idx.startswith('REFIDX_') else b''
+    except ValueError:
+        return None
+    return (raw[16:48], raw[48:]) if len(raw) == 96 else None
+
+
+def _same_sender(event, idx: str) -> bool | None:
+    """索引为 ``idx`` 的消息与指令消息是不是同一个人发的, 看不出来返回 None。"""
+    mine = _index_parts(str(getattr(event, 'message_reference_id', '') or ''))
+    theirs = _index_parts(idx)
+    if not mine or not theirs or mine[1] != theirs[1]:
+        return None
+    return mine[0] == theirs[0]
+
+
+def _logged_senders(event, ref: dict) -> set:
+    """框架的消息日志里, 本群是谁发的这个文件 (同一条消息, 或文件名与大小都一样); 没查到是空集。"""
+    from core.application import get_app
+
+    service = get_app().get_bot(event.appid).log_service
+    idx, name = ref.get('msg_idx') or '', ref.get('filename') or ''
+    # 日志里存的是整条事件的 JSON, 文件名按同样的转义找
+    args = (event.group_id, idx or None, json.dumps(name, ensure_ascii=False)[1:-1])
+    found = set()
+    for back in range(_LOG_DAYS):
+        day = (date.today() - timedelta(days=back)).isoformat()
+        for row in service.query('message', _LOG_SQL, args, date=day):
+            if idx and row.get('reference_id') == idx:
+                return {row.get('user_id')}
+            try:
+                d = json.loads(row.get('raw_message') or '{}').get('d')
+            except (ValueError, AttributeError):
+                continue
+            # 只看消息自己带的附件: 引用这个文件的人, 他的消息里也有它的名字 (在 msg_elements 里)
+            files: list = []
+            _walk(d.get('attachments') if isinstance(d, dict) else None, files)
+            if any(f['filename'] == name and f['size'] == ref.get('size') for f in files):
+                found.add(row.get('user_id'))
+    return found
+
+
+async def is_own(event, ref: dict) -> bool | None:
+    """要上传的文件是不是发指令的人自己发的; 认不出来返回 None。"""
+    if ref.get('source') == 'attachment':       # 直接附在指令消息上
+        return True
+    same = _same_sender(event, ref.get('msg_idx') or '')
+    if same:
+        return True
+    try:
+        senders = await asyncio.to_thread(_logged_senders, event, ref)
+    except Exception as e:  # noqa: BLE001 — 查不了日志就只看索引
+        log.warning(f'查消息日志失败, 认不出文件是谁发的: {type(e).__name__}: {e}')
+        senders = set()
+    return event.user_id in senders if senders else same
 
 
 def debug_payload(event) -> dict:
