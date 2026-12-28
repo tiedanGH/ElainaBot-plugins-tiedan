@@ -202,6 +202,13 @@ for own, why in ((False, '文件是别人发的 (1.22.0)'), (None, '认不出是
     s = len(SENT)
     handle(f'{U}.zip', own=own)
     none_of(f'{why} → 不复述文件名, 也不提发文件的人', s)
+s = len(SENT)
+config.update({'enabled': False})
+try:
+    handle(f'{U}.zip', U)
+finally:
+    config.update({'enabled': True})
+none_of('插件关着 (1.22.1) → 不复述指令参数与文件名', s)
 os.makedirs(os.path.join(GAMES, U), exist_ok=True)
 store.perm_set(U, 'someone', U + '绑定人昵称')
 s = len(SENT)

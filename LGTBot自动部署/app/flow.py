@@ -20,7 +20,8 @@ force 由主人本人发起, 完成后不再 @ 通知部署人员。
     mygame.cc 里的游戏名要等审核通过才能复述; 包内路径、昵称、模型自由发挥的文字、报错原文
     任何时候都不进群, 详见「结论输出」一节开头。网页报告与后台照常展示。
   · 指令**所有人可执行**, 但只在 config.allowed_groups 列出的群里生效;
-    其它群一律静默 (只记日志), 避免把提示刷到无关群。
+    其它群一律静默 (只记日志), 避免把提示刷到无关群。插件关着时, 在这些群里发 /upload
+    会回一句「未启用」。
   · 只能上传自己发的群文件 (quoted.is_own), force 不受限。
   · 收到文件后**先回一条确认消息**再进入审核 —— 让上传者立刻知道服务在线;
     这条消息里不写任何审核细节。
@@ -138,13 +139,15 @@ async def handle(event, argline: str, force: bool = False) -> bool:
     由主人发起、跳过内容审核 —— 该权限已由 main.py 的 owner_only 把关。
     返回 True 表示已受理 (后台在跑), False 表示未受理。
 
-    普通调用在「插件关闭」「群不在白名单」时**静默返回**, 避免把提示刷到无关群;
-    force 调用一定来自主人, 这两种情况改为明确回一句, 免得主人对着没反应的指令排查。
+    普通调用在群不在白名单时**静默返回**, 避免把提示刷到无关群; 插件关着时, 白名单里的群回一句
+    「未启用」。force 调用一定来自主人, 这两种情况都明确说原因, 免得主人对着没反应的指令排查。
     """
     cfg = config.all_config(refresh=True)
     if not cfg.get('enabled'):
         if force:
             await _send(event, '❌ 插件已在后台面板关闭, 请先启用')
+        elif config.is_group_allowed(event.group_id):
+            await _send(event, 'LGTBot 自动部署未启用，请联系管理员')
         return False
     if not config.is_group_allowed(event.group_id):
         log.info(f'群 {event.group_id} 不在允许列表, 忽略 /upload 指令')
