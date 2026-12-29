@@ -311,6 +311,11 @@ ck('  固定文件名照样点名 (mygame.cc:9), 其余是「其他文件」',
 ck('  网页报告可以照常写 (报告页不受限)', U in report.build_review(store.list_records(1)[0], {}))
 
 s = len(SENT)
+run(f'{R}bc.zip', game_zip(f'{R}bc', '编', {f'{R}bc/{U}.h': f'#include "/{U}"\n', f'{R}bc/options.h': '#line 1 "x"\n'}))
+none_of('编译前检查没过 (1.23.0) → 不报文件名、包内路径与引用的路径', s, f'{R}bc', U)
+ck('  位置同样只点名固定文件名', any('options.h:1' in m and '其他文件:1' in m for m in new(s)), new(s))
+
+s = len(SENT)
 REVIEW[:] = [{**PASS, 'verdict': '', 'manual': True, 'retryable': False, 'error': 'HTTP 502',
               'http_status': 502}]
 run(f'{R}svc.zip', game_zip(f'{R}svc', '服'))

@@ -8,9 +8,9 @@
 
 同名目录 / 同名文件一律直接替换 (旧内容先挪进 data/backups, 编译没过就放回去)。
 
-force 跳过两样: **内容审核**与 **sha256 查重**。前者是它的本意; 后者因为查重是替
-普通上传者省一轮无谓的审核, 而主人重传同一个包往往正是想要的 (服务器侧出过状况需要
-重新落地一次), 拿它挡运维操作没有意义。压缩包的成员名校验、体积/数量限额、必需文件
+force 跳过三样: **内容审核**、**编译前检查** (buildcheck) 与 **sha256 查重**。前两样主人自己
+看过就行; 查重是替普通上传者省一轮无谓的审核, 而主人重传同一个包往往正是想要的 (服务器侧
+出过状况需要重新落地一次), 拿它挡运维操作没有意义。压缩包的成员名校验、体积/数量限额、必需文件
 清单、落地路径越界校验一律照做 —— 那些是服务器完整性的底线, 与审不审内容无关。
 主人权限由框架的 owner_only 判定 (见 main.py), flow 这边只按 force 标记走流程;
 force 由主人本人发起, 完成后不再 @ 通知部署人员。
@@ -52,7 +52,7 @@ import time
 
 from core.base.logger import PLUGIN, get_logger, report_error
 
-from . import archive, config, deploy, quoted, report, review, store
+from . import archive, buildcheck, config, deploy, quoted, report, review, store
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -521,6 +521,15 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
             return await _finish_fail(event, cfg, record, '压缩包不完整', reason=record['error'],
                                       suffix='请补齐上述文件后重新打包上传')
 
+    # 5.5) 编译前检查 (见 buildcheck): 命中就当审核不通过, 不必送审。关了内容审核也照查
+    if not force:
+        game, games_dir = folder or deploy.strip_archive_ext(fname), target['path']
+        hits = await (asyncio.to_thread(buildcheck.scan_file, data, fname, game, games_dir) if single else
+                      asyncio.to_thread(buildcheck.scan_dir, os.path.join(staging, info['root']), game, games_dir))
+        if hits:
+            result = _log_review(record, review.reject_build(pkg, hits))
+            return await _finish_reject(event, cfg, record, result)
+
     # 6) 审核 (force 与「面板关闭审核」都跳过, 但记录里区分开)
     skip_reason = 'force' if force else ('config' if not cfg.get('review_enabled') else '')
     if skip_reason:
@@ -544,16 +553,7 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
                                   extra=_oversize_lines(ov))
     meta = {'filename': fname, 'size': record['size'], 'total_size': info['total_size'],
             'mode': record['mode'], 'target': target['key'], 'folder': folder}
-    result = await _review_with_retry(event, cfg, pkg, meta, record)
-    record.update(stage='review', verdict=result['verdict'], categories=result['categories'],
-                  manual=result['manual'], model=result['model'], error=result['error'],
-                  http_status=result.get('http_status'), attempts=result.get('attempts', 1),
-                  criteria=result.get('criteria') or [], findings=result.get('findings') or [],
-                  game_name=result.get('game_name') or '', game_desc=result.get('game_desc') or '')
-    record['review_file'] = store.save_review_text(
-        rid, result['raw'] or f'(无回复内容) 错误: {result["error"]}',
-        header=_review_header(record, result))
-
+    result = _log_review(record, await _review_with_retry(event, cfg, pkg, meta, record))
     if result['verdict'] != 'pass':
         return await _finish_reject(event, cfg, record, result)
     # 过审了: 群消息从这里起可以报游戏名 —— 但只报 mygame.cc 里原样有的那个 (见 _reviewed_name)
@@ -561,6 +561,19 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
 
     # 7) 通过 → 部署
     return await _finish_deploy(event, cfg, record, data, staging, info, target, folder)
+
+
+def _log_review(record: dict, result: dict) -> dict:
+    """审核结果登记进记录并留档, 原样返回 ``result``。"""
+    record.update(stage='review', verdict=result['verdict'], categories=result['categories'],
+                  manual=result['manual'], model=result['model'], error=result['error'],
+                  http_status=result.get('http_status'), attempts=result.get('attempts', 1),
+                  criteria=result.get('criteria') or [], findings=result.get('findings') or [],
+                  game_name=result.get('game_name') or '', game_desc=result.get('game_desc') or '')
+    record['review_file'] = store.save_review_text(
+        record['id'], result['raw'] or f'(无回复内容) 错误: {result["error"]}',
+        header=_review_header(record, result))
+    return result
 
 
 # ==================== 审核重试 ====================

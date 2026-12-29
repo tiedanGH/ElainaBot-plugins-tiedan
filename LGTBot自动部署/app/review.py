@@ -65,15 +65,17 @@ CATEGORY_LABELS = {
     'echo': '回显用户输入',
     'copyright': '版权素材',
     'injection': '提示词注入',
+    'build': '危险的编译写法',
     'incomplete': '送审内容不完整',
     'other': '其他',
 }
 # 审查标准清单 → 展示名。同一批 key 在「本次审查了哪几条标准」这个语境下要中性,
 # 不能写成「内容违规」(那是审查结果, 不是标准名)。只在与上面不同的项上覆盖。
-_CRITERIA_LABEL_OVERRIDE = {'compliance': '内容合规', 'echo': '用户输入回显'}
+_CRITERIA_LABEL_OVERRIDE = {'compliance': '内容合规', 'echo': '用户输入回显', 'build': '编译前检查'}
 # 非标准分类 (不与某条审查标准对应, 但两种模式下都允许出现):
 # injection 由本地预扫描产出; incomplete = 材料不足以判断 (比 other 说得清问题在哪);
 # other 是模型的兜底分类, 提示词里已要求尽量别用。
+# build 不在里面: 它只由编译前检查给出 (buildcheck, 见 reject_build), 模型报的不认。
 _EXTRA_CATEGORIES = ('injection', 'incomplete', 'other')
 _ALIAS = {
     '原作出处标注': 'origin', '出处': 'origin', '署名': 'origin', 'attribution': 'origin',
@@ -1477,6 +1479,26 @@ def _injection_report(hits: list) -> str:
     return '\n'.join(lines)
 
 
+def _blank(pkg: dict, criteria, model: str = '') -> dict:
+    """还没得出结论的审核结果: 不通过、需人工。"""
+    name, desc = parse_game_props(pkg)
+    return {'verdict': 'reject', 'categories': ['other'], 'manual': True, 'error': '',
+            'http_status': None, 'error_kind': '', 'retryable': True,
+            'raw': '', 'model': model, 'elapsed': 0.0,
+            'summary': '', 'findings': [], 'criteria': list(criteria),
+            'game_name': _clean_display(name), 'game_desc': str(desc)[:500],
+            'injection': False}
+
+
+def reject_build(pkg: dict, hits: list) -> dict:
+    """编译前检查没过 (``hits`` 来自 buildcheck): 不送审就判不通过, 返回值与 review 相同。"""
+    findings = [{**h, 'target': _TARGET_BAD.sub('', h['target'])[:100]} for h in hits]
+    return {**_blank(pkg, ('build',)), 'categories': ['build'], 'manual': False, 'findings': findings,
+            'summary': f'编译前检查命中 {len(hits)} 处, 未送审即判不通过',
+            'raw': '\n'.join(['编译前检查没过, 已就地判定不通过, **未将内容送往审核模型**。', '']
+                             + [f'- {f["target"]}:{f["line"]} {f["reason"]}' for f in findings])}
+
+
 async def review(pkg: dict, meta: dict, cfg: dict) -> dict:
     """执行一次审核 (纯文本)。``meta['mode']`` 决定审查哪几条标准 (见模块 docstring)。
 
@@ -1492,14 +1514,7 @@ async def review(pkg: dict, meta: dict, cfg: dict) -> dict:
     start = time.time()
     mode = meta.get('mode') or 'archive'
     allowed = criteria_keys(mode, bool(cfg.get('echo_review', True)))
-    local_name, local_desc = parse_game_props(pkg)
-
-    base: dict = {'verdict': 'reject', 'categories': ['other'], 'manual': True, 'error': '',
-                  'http_status': None, 'error_kind': '', 'retryable': True,
-                  'raw': '', 'model': cfg.get('model', ''), 'elapsed': 0.0,
-                  'summary': '', 'findings': [], 'criteria': list(allowed),
-                  'game_name': _clean_display(local_name), 'game_desc': str(local_desc)[:500],
-                  'injection': False}
+    base = _blank(pkg, allowed, cfg.get('model', ''))
 
     # ---- L5: 确定性预扫描, 命中即就地拒绝, 不把 payload 送给模型 ----
     hits = scan_injection(pkg)
@@ -1551,7 +1566,7 @@ async def review(pkg: dict, meta: dict, cfg: dict) -> dict:
         cats = _norm_categories([f['category'] for f in findings], allowed) or ['other']
     # game_name/desc: 模型回显为主 (要求 4), 本地解析兜底; 展示串一律净化
     name = _clean_display(data.get('game_name')) or base['game_name']
-    desc = str(data.get('game_desc') or local_desc or '')[:500]
+    desc = str(data.get('game_desc') or base['game_desc'])[:500]
     return {
         'verdict': verdict,
         'categories': [] if verdict == 'pass' else cats,

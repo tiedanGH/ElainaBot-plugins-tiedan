@@ -133,6 +133,12 @@ mygame.cc、头文件、rule.md、icon.png、resource/、option.cmake)。服务�
     只说「名称不一致」。同名的那层落地时会被提上来; 不同名会落成 <压缩包名>/<文件夹名>/...,
     mygame.cc 不在游戏目录顶层。文件直接平铺在包根的不受影响。
 
+编译前检查 (app/buildcheck.py; 关了内容审核也照查, 只有 force 不查): 编译在服务器上跑, 有两处
+口子内容审核不看 —— 代码 #include 了别的文件, 编译报错会把它的内容印进上传者看得到的报告页;
+option.cmake 里的命令会在配置阶段直接执行。所以代码只能引用游戏自己的和引擎里的文件 (不能拿宏、
+#line、内嵌汇编绕), option.cmake 只能写 target_link_libraries、add_dependencies 和 if。命中按
+审核不通过处理, 不送审 (分类「危险的编译写法」): 群里报位置, 报告页逐条说明。
+
 任务被取消 (插件热重载 / 机器人重启) 时的收尾 (app/flow.py 的 _cancelled): 还在审核就记成
 stage='cancelled'; 新代码已经落进 games/、还没拿到编译结论的, 按临时性编译失败收拾 ——
 恢复原状、新代码进暂存, /compile 能接着编。两种都会在群里回一句, 不再石沉大海。落地、换回
@@ -264,7 +270,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
     'description': '/upload 引用群文件上传到 lgtbot 目录, 自动内容审核 + 请求编译 + 目录权限管理',
-    'version': '1.22.1',
+    'version': '1.23.0',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
