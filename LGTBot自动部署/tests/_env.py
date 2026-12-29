@@ -12,9 +12,11 @@
    store 里由 DATA_DIR 拼出的路径常量 (import 时就算好了) 也一起改 —— 按前缀找, 不列清单:
    清单漏掉一个新加的常量, 测试就会写进测试环境真实的 data/。
 
-宿主框架用空壳 stub 掉, 不拉起整个框架。
+宿主框架用空壳 stub 掉, 不拉起整个框架。Rig 是跑完整上传流程用的替身环境。
 """
+import asyncio
 import atexit
+import contextlib
 import glob
 import importlib
 import io
@@ -121,6 +123,220 @@ def pkg_from_dir(folder: str) -> dict:
         texts.append({'path': os.path.relpath(p, folder).replace(os.sep, '/'),
                       'content': content})
     return {'texts': texts}
+
+
+def mkzip(files: dict) -> bytes:
+    """{路径: 内容} 打成 zip。时间戳钉死: 同样的内容每次打出来逐字节相同, 才测得了「原样重传」。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        for name, text in files.items():
+            zf.writestr(zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), text)
+    return buf.getvalue()
+
+
+def write(root: str, files: dict):
+    for rel, text in files.items():
+        full = os.path.join(root, *rel.split('/'))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, 'wb') as f:
+            f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+
+
+def read(root: str) -> dict:
+    """目录里的 {路径: 内容}; 目录不在返回空的。"""
+    out = {}
+    for d, _, names in os.walk(root):
+        for n in names:
+            full = os.path.join(d, n)
+            with open(full, 'rb') as f:
+                out[os.path.relpath(full, root).replace(os.sep, '/')] = f.read().decode('utf-8', 'replace')
+    return out
+
+
+@contextlib.contextmanager
+def no_tasks(tasks):
+    """不真的起后台任务, 只记下起了哪几个 (函数名)。"""
+    names, real = [], tasks.spawn
+    tasks.spawn = lambda coro: (coro.close(), names.append(coro.__name__))[1]
+    try:
+        yield names
+    finally:
+        tasks.spawn, tasks.uploading = real, False
+
+
+class Rig:
+    """跑真的上传流程 (flow → pending), 外面的世界全换成假的: 下载、AI 审核、沙箱、编译接口、群消息。
+
+    接下来几次的结果往 ``reviews`` / ``tests`` / ``builds`` / ``restarts`` 里放, 用完了就是成功。
+    收集: ``sent`` 群里的每一条消息; ``tested`` [(目录, 编的是什么)]; ``built`` [(目录, 是不是当新游戏编,
+    当时正式目录里是什么)]; ``reasons`` 请求计划重启写的维护原因; ``log`` 以上几件事的先后。
+    """
+
+    PASS = {'verdict': 'pass', 'categories': [], 'manual': False, 'model': 'fake', 'error': '', 'http_status': 200,
+            'raw': '{"verdict": "pass"}', 'elapsed': 0.1, 'criteria': [], 'findings': [], 'game_name': '',
+            'game_desc': '', 'retryable': True}
+    REJECT = {**PASS, 'verdict': 'reject', 'categories': ['compliance'],
+              'findings': [{'category': 'compliance', 'target': 'mygame.cc', 'line': 3}]}
+    TEST_OK = {'status': 'success', 'error': '', 'returncode': 0, 'elapsed_sec': 1.0, 'log_tail': '', 'used': []}
+    TEST_BAD = {**TEST_OK, 'status': 'failed', 'error': '编译失败', 'returncode': 2, 'log_tail': 'games/x/mygame.cc:1:1: error: 坏了'}
+    BUILD_OK = {'status': 'success', 'ok': True, 'http_status': 200, 'elapsed_sec': 3.0, 'error': '', 'active_matches': 0}
+    BUILD_BAD = {'status': 'failed', 'ok': False, 'http_status': 500, 'returncode': 2, 'error': '编译失败 (退出码 2)',
+                 'log_tail': 'mygame.cc:1: error'}
+    RESTART_OK = {'status': 'success', 'ok': True, 'http_status': 200, 'enabled': True, 'auto': True, 'error': '',
+                  'active_matches': 0, 'message': ''}
+    RESTART_BAD = {'status': 'failed', 'ok': False, 'http_status': 401, 'error': 'token 缺失或错误'}
+
+    def __init__(self, **cfg):
+        names = ('store', 'config', 'deploy', 'flow', 'pending', 'notify', 'tasks', 'sandbox', 'review', 'compile')
+        for name, m in zip(names, boot(*names)):
+            setattr(self, name, m)
+        self.store.init()
+        self.engine = os.path.join(SANDBOX, 'lgtbot')
+        self.games = os.path.join(self.engine, 'games')
+        os.makedirs(self.games, exist_ok=True)
+        self.config.update({'upload_dir': self.games, 'enabled': True, 'allowed_groups': ['g1'], 'required_files': [],
+                            'keep_archive': False, 'report_base_url': '', 'review_enabled': True, 'notify_users': ['DEV'], **cfg})
+        self.sent, self.log, self.tested, self.built, self.reasons = [], [], [], [], []
+        self.reviews, self.tests, self.builds, self.restarts = [], [], [], []
+        self.building = 0                   # 正式环境还要忙几轮
+        self.hold = {}                      # {'review' / 'test' / 'compile': Event}: 走到那一步就停住
+        self.data = b''
+        rig = self
+
+        async def reach(step):
+            rig.log.append(step)
+            if step in rig.hold:
+                rig.hold[step].set()
+                await asyncio.Event().wait()
+
+        def take(queue, default):
+            res = queue.pop(0) if queue else default
+            if isinstance(res, BaseException):
+                raise res
+            return dict(res)
+
+        async def download(url, max_bytes, timeout):
+            return (None, rig.data) if isinstance(rig.data, str) else (rig.data, '')
+
+        async def ai(pkg, meta, cfg):
+            await reach('review')
+            return take(rig.reviews, rig.PASS)
+
+        async def sandbox(files, game, engine):
+            rig.tested.append((game, {k: open(p, encoding='utf-8', errors='replace').read() for k, p in files.items()}))
+            await reach('test')
+            return take(rig.tests, rig.TEST_OK)
+
+        async def build(game, cfg, is_new=False):
+            rig.built.append((game, is_new, rig.live(game)))
+            await reach('compile')
+            return {**take(rig.builds, rig.BUILD_OK), 'new': is_new}
+
+        async def restart(cfg, reason, auto=True):
+            rig.reasons.append(reason)
+            await reach('restart')
+            return {**take(rig.restarts, rig.RESTART_OK), 'reason': reason}
+
+        async def probe(cfg):
+            rig.building -= 1
+            return {'ok': True, 'data': {'building': rig.building >= 0}, 'error': ''}
+
+        async def tell(item, text):
+            rig.log.append('tell')
+            rig.sent.append(text)
+            return True
+
+        self.flow.quoted.download, self.review.review, self.sandbox.build = download, ai, sandbox
+        self.compile.request_compile, self.compile.request_planned_restart = build, restart
+        self.compile.probe_status, self.notify.tell, self.pending._POLL = probe, tell, 0
+
+    def event(self, user='u1', group='g1', username='上传者'):
+        async def reply(text):
+            self.sent.append(text)
+            return True
+
+        async def send_to_group(gid, text):
+            self.sent.append(text)
+        return types.SimpleNamespace(user_id=user, group_id=group, username=username, appid='1000',
+                                     reply=reply, send_to_group=send_to_group)
+
+    def run(self, *steps, stop_at=''):
+        """挨个做完 ``steps`` (协程), 再等后台把活干完。``stop_at`` 走到那一步时卸载插件。"""
+        async def go():
+            if stop_at:
+                self.hold[stop_at] = asyncio.Event()
+            work = asyncio.ensure_future(self._all(steps))
+            if stop_at:
+                await asyncio.wait_for(self.hold[stop_at].wait(), 10)
+                del self.hold[stop_at]
+                await self.tasks.stop()
+                work.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await work
+        asyncio.run(go())
+
+    async def _all(self, steps):
+        for s in steps:
+            await s
+        while any(not t.done() for t in self.tasks._running):
+            await asyncio.wait(set(self.tasks._running))
+
+    async def resume(self):
+        """插件重新加载 (不含每天一次的清理)。"""
+        self.flow._recover()
+        self.pending.start()
+
+    def go(self, name, data, folder='', force=False, user='u1'):
+        """一次上传的协程, 从下载开始 (入口的检查见 flow.handle)。``data`` 是文件内容, 或整个包的 {路径: 内容}。"""
+        async def upload():
+            self.data = mkzip(data) if isinstance(data, dict) else data
+            self.tasks.uploading = True
+            await self.tasks.spawn(self.flow._run(self.event(user), self.config.all_config(), {'filename': name, 'url': 'u'},
+                                                  self.config.upload_target(), folder, force))
+        return upload()
+
+    def upload(self, name, data, folder='', force=False, user='u1', stop_at=''):
+        """传一次并等后台干完, 返回 (这条记录, 这期间群里的消息)。"""
+        start, before = len(self.sent), {r['id'] for r in self.store.list_records()}
+        self.run(self.go(name, data, folder, force, user), stop_at=stop_at)
+        rec = next(r for r in self.store.list_records() if r['id'] not in before)
+        return rec, self.sent[start:]
+
+    def game(self, name, ver='v1', **extra):
+        """上传用的整个包 {路径: 内容}, 游戏名是「<目录名>的名字」。"""
+        return {f'{name}/{k}': v for k, v in {'mygame.cc': f'.name_ = "{name}的名字", // {ver}', 'rule.md': f'规则 {ver}', **extra}.items()}
+
+    def approve(self, *recs):
+        """在面板上点通过, 等上线做完; 返回这期间群里的消息。"""
+        start = len(self.sent)
+
+        async def click():
+            self.pending.approve({r['id'] for r in recs})
+        self.run(click())
+        return self.sent[start:]
+
+    def deny(self, rec, reason='不行') -> str:
+        """在面板上点拒绝, 返回报错 (空 = 成功)。"""
+        out = []
+
+        async def click():
+            out.append(self.pending.deny(rec['id'], reason))
+        self.run(click())
+        return out[0]
+
+    def put_live(self, name, files, owner='u1'):
+        """正式目录里放一个已有的游戏。"""
+        shutil.rmtree(os.path.join(self.games, name), ignore_errors=True)
+        write(os.path.join(self.games, name), files)
+        if owner:
+            self.store.perm_set(name, owner, '上传者')
+
+    def live(self, name) -> dict:
+        return read(os.path.join(self.games, name))
+
+    def now(self, rec) -> dict:
+        """这条记录现在的样子。"""
+        return self.store.get_record(rec['id'])
 
 
 class Checker:

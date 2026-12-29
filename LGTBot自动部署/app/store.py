@@ -13,6 +13,7 @@
     ├── backups/<名称>.<时间戳>[/…]  替换时备份的旧目录/旧文件 (面板按整夹展示与删除)
     ├── backups/<文件夹>/<文件>.<时间戳>  单文件替换的备份
     ├── pending/<记录号>/<名称>     编译临时失败时从 games/ 撤下的新代码, 等 /compile 换回去
+    ├── sandbox/                 沙箱编译的临时目录 (编完就删)
     ├── diagnostics/<记录号>.json  未能定位到文件时的原始消息载荷
     └── reports/<记录号>-<随机串>.html  审核未通过/编译失败的报告页 (见 report.py)
 
@@ -41,6 +42,7 @@ ARCHIVES_DIR = os.path.join(DATA_DIR, 'archives')
 STAGING_DIR = os.path.join(DATA_DIR, 'staging')
 BACKUPS_DIR = os.path.join(DATA_DIR, 'backups')
 PENDING_DIR = os.path.join(DATA_DIR, 'pending')
+SANDBOX_DIR = os.path.join(DATA_DIR, 'sandbox')
 DIAG_DIR = os.path.join(DATA_DIR, 'diagnostics')
 # 唯一一个会被 Web 服务器直接对外提供的目录 (站点侧反代), 文件名带随机串防枚举
 REPORTS_DIR = os.path.join(DATA_DIR, 'reports')
@@ -658,7 +660,8 @@ def list_entries() -> dict:
     units: dict = {}
     stats: dict = {name: {'name': name, 'size': 0, 'count': 0} for name in _KNOWN_DIRS}
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(dirnames)
+        # 沙箱是编译时的临时目录, 编完就删, 不列
+        dirnames[:] = sorted(d for d in dirnames if dirpath != root or d != os.path.basename(SANDBOX_DIR))
         for fn in sorted(filenames):
             full = os.path.join(dirpath, fn)
             try:
