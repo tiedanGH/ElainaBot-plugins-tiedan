@@ -92,6 +92,20 @@ tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--card2)}
 .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;font-size:12px;margin-bottom:16px}
 .kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-all}
 pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:14px;font-size:11.5px;line-height:1.65;max-height:52vh;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0}
+.pend-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:20;background:var(--card);padding:4px 0 14px;margin-top:-4px}
+.imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.img{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--card2);font-size:11px;color:var(--muted)}
+.img img{display:block;width:100%;height:130px;object-fit:contain;cursor:zoom-in;background:repeating-conic-gradient(#ececec 0 25%,#fff 0 50%) 0 0/16px 16px}
+.img div{padding:6px 8px;word-break:break-all}
+.img.big{grid-column:1/-1}.img.big img{height:auto;max-height:80vh;cursor:zoom-out}
+details.part{border:1px solid var(--border);border-radius:10px;margin-bottom:9px;background:var(--card2)}
+details.part>summary{cursor:pointer;padding:9px 13px;font-size:12.5px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+details.part>div{background:var(--card);border-top:1px solid var(--border);border-radius:0 0 10px 10px;max-height:70vh;overflow:auto}
+.lines{width:100%;font-size:13px;line-height:1.7}
+.lines td{border:0;padding:1px 10px;white-space:pre-wrap;word-break:break-word}
+.lines td.n{width:1%;white-space:nowrap;text-align:right;color:var(--muted);user-select:none;font:11px/2 ui-monospace,Menlo,Consolas,monospace}
+.lines.code td{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.lines tr.add{background:rgba(52,199,89,.13)}.lines tr.del{background:rgba(255,59,48,.1)}.lines tr.gap td{color:var(--muted);text-align:center;background:var(--card2)}
 #toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,8px);opacity:0;pointer-events:none;z-index:60;background:rgba(0,0,0,.82);color:#fff;padding:10px 18px;border-radius:10px;font-size:12px;transition:.2s}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .spin{width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;opacity:.72;animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
@@ -136,6 +150,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
       <div id="pend-restart"></div>
       <div id="pend-table"></div>
     </div>
+    <div class="card" id="pend-item" style="display:none"></div>
   </div>
 
   <!-- ==================== 配置 ==================== -->
@@ -411,7 +426,7 @@ function closeModal(saved){
 }
 
 /* ==================== 暂存区 ==================== */
-let PEND={items:[],fresh:[],restart:{}},PEND_TIMER=0;
+let PEND={items:[],fresh:[],restart:{}},PEND_TIMER=0,ITEM=null,URLS=[];
 const PICKED=new Set();
 const pill=(cls,text,title)=>`<span class="pill ${cls}"${title?` title="${esc(title)}"`:''}>${esc(text)}</span>`;
 async function loadPend(){applyPend(await api('/pending'),'读取暂存区失败')}
@@ -455,12 +470,12 @@ function pendRow(x){
   const live=x.stage==='staged';
   return `<tr>
     <td>${live?`<input type="checkbox" style="width:auto" data-id="${esc(x.id)}" ${PICKED.has(x.id)?'checked':''} onclick="pick(this.dataset.id,this.checked)">`:''}</td>
-    <td style="min-width:110px"><button class="btn-link" style="font-size:13px;font-weight:700;text-align:left" onclick="openRecord('${esc(x.id)}')">${esc(x.title)}</button><div class="mono hint">${esc(x.game)}${x.files.length?' / '+esc(x.files.join('、')):''}</div></td>
+    <td style="min-width:110px"><button class="btn-link" style="font-size:13px;font-weight:700;text-align:left" onclick="openPend('${esc(x.id)}')">${esc(x.title)}</button><div class="mono hint">${esc(x.game)}${x.files.length?' / '+esc(x.files.join('、')):''}</div></td>
     <td>${pendKind(x)}${x.includes.length?`<div class="hint">合并了 ${x.includes.length+1} 次上传</div>`:''}</td>
     <td style="white-space:nowrap">${esc(x.username||'-')}<div class="mono hint">${esc(x.time)}</div></td>
     <td>${pendChecks(x)}</td>
     <td>${pendStage(x)}${x.note?`<div class="hint" style="color:var(--danger);max-width:280px;word-break:break-word">${esc(x.note)}</div>`:''}</td>
-    <td style="white-space:nowrap"><button class="btn btn-sm btn-line" onclick="openRecord('${esc(x.id)}')">查看</button>
+    <td style="white-space:nowrap"><button class="btn btn-sm btn-line" onclick="openPend('${esc(x.id)}')">查看</button>
       ${live?`<button class="btn btn-sm btn-soft" onclick="askDeny('${esc(x.id)}')">拒绝</button>`:''}</td>
   </tr>`;
 }
@@ -471,7 +486,7 @@ async function approvePend(ids){
   if(!list.length)return toast('这一份已经不在等待复审了');
   if(!confirm(`通过 ${list.map(x=>'「'+x.title+'」').join('')}？\n\n会逐个编译上线${fresh?`；里面有 ${fresh} 个新游戏，全部做完后请求一次计划重启`:'，马上热更新'}。`))return;
   const r=await api('/pending/approve','POST',{ids});
-  if(applyPend(r,'操作失败')){toast(`已通过 ${r.count} 个，正在排队上线`)}
+  if(applyPend(r,'操作失败')){toast(`已通过 ${r.count} 个，正在排队上线`);closePend()}
 }
 function askDeny(id){
   const x=PEND.items.find(y=>y.id===id);
@@ -487,11 +502,83 @@ async function denyPend(btn){
   setBusy(btn,true);
   const ok=applyPend(await api('/pending/deny','POST',{id:btn.dataset.id,reason:$('deny-reason').value}),'操作失败');
   setBusy(btn,false,'拒绝');
-  if(ok){closeModal(true);toast('已拒绝')}
+  if(ok){closeModal(true);closePend();toast('已拒绝')}
 }
 async function askRestart(btn){
   setBusy(btn,true);
   if(applyPend(await api('/pending/restart','POST',{}),'请求失败'))toast('已请求计划重启');
+}
+
+/* ---- 复审页 ---- */
+const STATE={added:['ok','新增'],changed:['man','修改'],removed:['no','删除']};
+async function openPend(id){
+  $('pend-list').style.display='none';
+  const el=$('pend-item');el.style.display='';el.innerHTML='<div class="empty">正在整理材料…</div>';
+  const r=await api('/pending/item?id='+encodeURIComponent(id));
+  if(!r.success){toast(r.error||'读取失败');return closePend()}
+  const x=PEND.items.find(y=>y.id===id)||{},rec=r.record,live=rec.stage==='staged';
+  ITEM=r;ITEM.id=id;
+  const imgs=r.files.filter(f=>f.kind==='image'&&f.state!=='removed'),rows=r.texts.reduce((n,t)=>n+t.rows.length+t.more,0);
+  el.innerHTML=`<div class="pend-bar">
+      <button class="btn btn-sm" onclick="closePend()">← 返回</button>
+      <b style="font-size:16px">${esc(x.title||'')}</b> <span class="mono hint">${esc(x.game||'')}</span> ${pendKind(x)} ${pendChecks(x)}
+      <span style="margin-left:auto;display:flex;gap:8px">${live?`<button class="btn" onclick="askDeny(ITEM.id)">拒绝</button><button class="btn btn-accent" onclick="approvePend([ITEM.id])">通过</button>`:pendStage(x)}</span>
+    </div>
+    ${rec.note?`<div class="result show err" style="margin:0 0 14px">上次没上成：${esc(rec.note)}</div>`:''}
+    ${(rec.test||{}).status==='error'?`<div class="result show err" style="margin:0 0 14px">沙箱没编译成，代码编不编得过还不知道：${esc(rec.test.error)}</div>`:''}
+    <div class="hint" style="margin-bottom:18px">${esc(rec.username||'-')} · ${esc(rec.time)} · ${esc(rec.filename)} · ${fmtSize(rec.size)} · ${esc(id)}
+      ${hasDownload(rec)?` · <button class="btn-link" onclick="downloadRecord('${esc(id)}',this)">下载原件与留档</button>`:''}
+      ${rec.includes.length?` · 合并了更早的上传：${rec.includes.map(i=>`<button class="btn-link" onclick="openRecord('${esc(i)}')">${esc(i)}</button>`).join('、')}`:''}
+      ${r.update?'<br>只列改动的部分，对比的是现在的正式版。':''}</div>
+    ${part('图片',imgs.length?`${imgs.length} 张`:'没有'+(r.update?'改动':''),`<div class="imgs">${imgs.map(imgCard).join('')}</div>`,imgs.length)}
+    ${part('玩家能看到的文字',rows?`${rows} 行`:'没有'+(r.update?'改动':''),r.texts.map(textPart).join(''),rows)}
+    ${part('敏感代码',r.risky.length?`${r.risky.length} 处，点开对应文件看上下文`:'没有',riskTable(r.risky),r.risky.length)}
+    ${part(r.update?'改动对比':'全部文件',`${r.files.length} 个文件，点开看内容`,r.files.map(filePart).join(''),r.files.length)}
+    ${part('初审结论与编译日志','',`<pre class="raw">${esc(r.review_text||'(无留档)')}</pre>`,true)}`;
+  const seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);loadImg(e.target)}}),{rootMargin:'300px'});
+  el.querySelectorAll('img[data-path]').forEach(i=>seen.observe(i));
+  scrollTo(0,0);
+}
+function closePend(){
+  $('pend-item').style.display='none';$('pend-item').innerHTML='';$('pend-list').style.display='';
+  URLS.forEach(u=>URL.revokeObjectURL(u));URLS=[];ITEM=null;
+}
+function part(title,note,html,has){return `<h3 style="margin:22px 0 11px">${title} <span class="hint">${esc(note)}</span></h3>${has?html:''}`}
+function imgCard(f){
+  const one=(old,label)=>`<div class="img" onclick="this.classList.toggle('big')"><img data-path="${esc(f.path)}" data-old="${old}" alt=""><div>${label}${esc(f.path)}</div></div>`;
+  return f.state==='changed'?one(1,pill('gray','改之前')+' ')+one(0,pill('ok','改之后')+' '):one(0,'');
+}
+async function loadImg(el){
+  const r=await fetch(API+`/pending/image?id=${encodeURIComponent(ITEM?.id)}&path=${encodeURIComponent(el.dataset.path)}&old=${el.dataset.old}&token=${encodeURIComponent(TOKEN)}`,
+    {headers:{'Authorization':'Bearer '+TOKEN}}).catch(()=>null);
+  if(!r||!r.ok){el.alt='读取失败';return}
+  const u=URL.createObjectURL(await r.blob());
+  URLS.push(u);el.src=u;
+}
+function textPart(t){
+  return `<details class="part" open><summary>${esc(t.path)} <span class="hint">${t.rows.length+t.more} 行</span></summary><div><table class="lines">
+    ${t.rows.map(([n,s])=>`<tr><td class="n">${n}</td><td>${esc(s)}</td></tr>`).join('')}
+    ${t.more?`<tr class="gap"><td></td><td>还有 ${t.more} 行没列，在下面点开这个文件看</td></tr>`:''}</table></div></details>`;
+}
+function riskTable(list){
+  return `<div class="tbl-wrap"><table>${list.map(k=>`<tr><td style="white-space:nowrap">${pill('man',k.what)}</td>
+    <td class="mono" style="white-space:nowrap">${esc(k.path)}:${k.line}</td><td class="mono">${esc(k.code)}</td></tr>`).join('')}</table></div>`;
+}
+function filePart(f){
+  const tags=pill(...STATE[f.state])+(f.unused?' '+pill('man','可能没用上','编译没读它，代码里也没提到它的名字'):'')
+    +(f.unsent?' '+pill('man','AI 没看过','初审不送这种扩展名的文件'):'')+(f.kind==='binary'?' '+pill('gray','不是文字'):'');
+  const head=`${esc(f.path)} <span class="hint">${fmtSize(f.size)}</span> ${tags}`;
+  return f.kind==='text'?`<details class="part" data-path="${esc(f.path)}" ontoggle="loadDiff(this)"><summary>${head}</summary><div></div></details>`
+    :`<div style="padding:7px 13px;font-size:12.5px;font-weight:600">${head}</div>`;
+}
+async function loadDiff(el){
+  const box=el.lastElementChild;
+  if(!el.open||box.innerHTML)return;
+  box.innerHTML='<div class="empty">读取中…</div>';
+  const r=await api(`/pending/diff?id=${encodeURIComponent(ITEM.id)}&path=${encodeURIComponent(el.dataset.path)}`);
+  if(!r.success){box.innerHTML='';return toast(r.error||'读取失败')}
+  const cls={'+':'add','-':'del','…':'gap'};
+  box.innerHTML=`<table class="lines code">${r.rows.map(([m,i,j,s])=>`<tr class="${cls[m]||''}"><td class="n">${i??''}</td><td class="n">${j??''}</td><td>${m==='…'?'…':esc(s)}</td></tr>`).join('')}</table>`;
 }
 
 /* ==================== 配置 ==================== */
@@ -771,7 +858,7 @@ async function saveDownload(id,kind){
   return '';
 }
 async function downloadRecord(id,btn){
-  const rec=RECORDS.find(x=>x.id===id)||{};
+  const rec=RECORDS.find(x=>x.id===id)||(ITEM||{}).record||{};
   const md=!!rec.review_file,zip=!!rec.archive_file;
   const text=btn.innerHTML;
   setBusy(btn,true,text);

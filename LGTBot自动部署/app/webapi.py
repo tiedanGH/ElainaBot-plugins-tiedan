@@ -4,6 +4,7 @@
 注销, 无需手动清理。默认 auth=True: 请求需带后台登录 token。
 """
 
+import asyncio
 import os
 from urllib.parse import quote
 
@@ -12,7 +13,7 @@ from aiohttp import web
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.web_pages import register_route
 
-from . import announce, central, config, deploy, pending, review, store, templates
+from . import announce, central, config, deploy, pending, recheck, review, store, templates
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -27,6 +28,9 @@ def register_routes():
     register_route('POST', PREFIX + '/compile/test', _test_compile)
     register_route('GET', PREFIX + '/models', _get_models)
     register_route('GET', PREFIX + '/pending', _get_pending)
+    register_route('GET', PREFIX + '/pending/item', _get_pending_item)
+    register_route('GET', PREFIX + '/pending/diff', _get_pending_diff)
+    register_route('GET', PREFIX + '/pending/image', _get_pending_image)
     register_route('POST', PREFIX + '/pending/approve', _approve_pending)
     register_route('POST', PREFIX + '/pending/deny', _deny_pending)
     register_route('POST', PREFIX + '/pending/restart', _restart_pending)
@@ -126,6 +130,42 @@ def _pending_ok(err: str = '', **extra):
 
 async def _get_pending(request: web.Request):
     return _pending_ok()
+
+
+async def _look(request: web.Request, fn, *args):
+    """对暂存区里的一份 (``id``) 跑 recheck 的一个函数, 放在线程里; 已经不在了返回 None。"""
+    rec = store.get_record(request.query.get('id', ''))
+    if not rec or rec.get('stage') not in store.ACTIVE:
+        return None
+    try:
+        return await asyncio.to_thread(fn, rec, config.upload_target(), *args)
+    except FileNotFoundError:                   # 刚好被处理掉了
+        return None
+
+
+_GONE = '这一份已经不在暂存区了, 请刷新'
+
+
+async def _get_pending_item(request: web.Request):
+    """复审页: 一份的全部材料 (图片与改动对比另取)。"""
+    data = await _look(request, recheck.material)
+    if data is None:
+        return web.json_response({'success': False, 'error': _GONE})
+    rid = request.query.get('id', '')
+    return web.json_response({'success': True, 'record': store.get_record(rid), 'review_text': store.get_review_text(rid), **data})
+
+
+async def _get_pending_diff(request: web.Request):
+    data = await _look(request, recheck.diff, request.query.get('path', ''))
+    return web.json_response({'success': False, 'error': _GONE} if data is None else {'success': True, **data})
+
+
+async def _get_pending_image(request: web.Request):
+    """一张图片, ``old=1`` 取正式版里的。只发这一份里有的图片。"""
+    path = await _look(request, recheck.image, request.query.get('path', ''), request.query.get('old') == '1')
+    if not path or not os.path.isfile(path):
+        return web.json_response({'success': False, 'error': '图片不存在'}, status=404)
+    return web.FileResponse(path, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
 async def _approve_pending(request: web.Request):

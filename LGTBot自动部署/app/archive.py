@@ -21,7 +21,8 @@ import zipfile
 # 上送审核的文本类扩展名 (源码 / 说明 / 配置)
 TEXT_EXTS = ('.md', '.txt', '.json', '.yaml', '.yml', '.toml', '.ini', '.cfg',
              '.py', '.cc', '.cpp', '.cxx', '.h', '.hpp', '.js', '.ts', '.html',
-             '.css', '.sh', '.cmake', '.rst', '.csv', '.lua')
+             '.css', '.sh', '.cmake', '.rst', '.csv', '.lua',
+             '.c', '.hh', '.hxx', '.inc', '.inl', '.ipp', '.tpp')
 IMAGE_EXTS = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp')
 FONT_EXTS = ('.ttf', '.otf', '.ttc', '.woff', '.woff2')
 
