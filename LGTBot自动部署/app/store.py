@@ -9,16 +9,15 @@
     ├── records.jsonl            审核记录 (一行一条, 便于追加与轮转)
     ├── reviews/<记录号>.md      模型的完整回复 (群里不输出, 只在此留档)
     ├── archives/<记录号>_x.zip  原压缩包留档 (keep_archive 开启时)
-    ├── staging/<记录号>/        解压暂存 (部署或失败后清理)
-    ├── backups/<名称>.<时间戳>[/…]  替换时备份的旧目录/旧文件 (面板按整夹展示与删除)
-    ├── backups/<文件夹>/<文件>.<时间戳>  单文件替换的备份
-    ├── pending/<记录号>/<名称>     编译临时失败时从 games/ 撤下的新代码, 等 /compile 换回去
+    ├── staging/<记录号>/        解压用的临时目录 (用完就删)
+    ├── pending/<记录号>/<游戏目录>/  暂存区: 等复审、等上线的内容 (见 pending.py)
     ├── sandbox/                 沙箱编译的临时目录 (编完就删)
+    ├── backups/<游戏目录>.<时间戳>/  上线时换下来的旧内容 (单文件更新只有被换掉的那几个)
     ├── diagnostics/<记录号>.json  未能定位到文件时的原始消息载荷
-    └── reports/<记录号>-<随机串>.html  审核未通过/编译失败的报告页 (见 report.py)
+    └── reports/<记录号>-<随机串>.html  初审未通过 / 编译测试未通过的报告页 (见 report.py)
 
 审核记录不限条数, 只留最近 KEEP_DAYS 天; 到期由 prune_records / prune_files 连同上面各目录里
-同样到期的留档一起删 (flow._rotate 加载时与每天各跑一次)。
+同样到期的留档一起删 (flow._rotate 加载时与每天各跑一次)。还在暂存区里的不会过期。
 """
 
 from __future__ import annotations
@@ -71,12 +70,39 @@ def safe_filename(name: str) -> str:
 
 
 # ==================== 记录 ====================
+# 一次上传一条, 走到哪一步看 stage:
+#   received 正在处理 → testing 等沙箱编译 → staged 等人工复审 → queued 等上线 → deployed 已上线
+# 收尾的还有: denied 复审没过 / test 编译测试没过 / merged 被同一游戏的新上传取代或并入 (into 是哪条),
+# 以及初审那边的各种失败 (见 flow)。recompile 是 2.0 以前 /compile 留下的
 
-def add_record(record: dict) -> dict:
+WAITING = ('testing', 'staged')             # 还没过人工复审
+ACTIVE = WAITING + ('queued',)              # 还在暂存区里
+LIVE = ('deployed', 'recompile')
+
+
+def save_record(record: dict):
+    """写入一条记录: 已有这个记录号就改写那一行, 没有就追加。_ 开头的字段不落盘。写不进去抛 OSError。"""
     init()
-    with contextlib.suppress(OSError), open(RECORDS_FILE, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(record, ensure_ascii=False, default=str) + '\n')
-    return record
+    data = {k: v for k, v in record.items() if not k.startswith('_')}
+    lines, rid = _lines(), record['id']
+    at = next((i for i in reversed(range(len(lines))) if _line_id(lines[i]) == rid), len(lines))
+    lines[at:at + 1] = [json.dumps(data, ensure_ascii=False, default=str) + '\n']
+    _write_lines(lines)
+
+
+def _lines() -> list:
+    if not os.path.isfile(RECORDS_FILE):
+        return []
+    with open(RECORDS_FILE, encoding='utf-8') as f:
+        return [s if s.endswith('\n') else s + '\n' for s in f if s.strip()]
+
+
+def _write_lines(lines: list):
+    """先写临时文件再原子替换, 中途出错不会把索引写坏。"""
+    tmp = RECORDS_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.writelines(lines)
+    os.replace(tmp, RECORDS_FILE)
 
 
 def list_records(limit: int = 0) -> list:
@@ -114,21 +140,27 @@ def find_by_sha(sha: str, exclude_id: str = '', accept=None) -> dict | None:
                  and (accept is None or accept(r))), None)
 
 
+def game_of(r: dict) -> str:
+    """这条记录是哪个游戏目录的。"""
+    return str(r.get('folder') or r.get('deploy_name') or '')
+
+
 def landed(r: dict, game: str) -> bool:
-    """这条记录是不是动过这个游戏目录的 (部署成功, 或事后的重新编译)。"""
-    return r.get('stage') in ('deployed', 'recompile') and (r.get('folder') or r.get('deploy_name') or '') == game
+    """这条记录上过线没有, 上的是不是这个游戏目录。"""
+    return r.get('stage') in LIVE and game_of(r) == game
 
 
 def last_game_record(game: str) -> dict | None:
-    """某游戏目录最近一条「已落地」记录 (部署成功, 或事后的重新编译)。
+    """某个游戏目录最近一条上过线的记录。"""
+    return next((r for r in list_records() if landed(r, game)), None) if game else None
 
-    ``/compile`` 据此判断上次编译成没成 —— 重新编译会另写一条 stage='recompile'
-    的记录, 所以编译成功后再点就会被挡下, 不会变成无限重编按钮。
+
+def reviewed(r: dict) -> bool:
+    """这份内容过了审、名字可以在群里报: 人工复审通过并上线了的 (2.0 以前是初审通过并落地的)。
+
+    force 没审过: 只有主人能用, 但名字是上传者起的, 照样不报。
     """
-    game = str(game or '').strip()
-    if not game:
-        return None
-    return next((r for r in list_records() if landed(r, game)), None)
+    return r.get('stage') in LIVE and bool(r.get('approved') or r.get('verdict') == 'pass')
 
 
 def props_record(game: str, records: list | None = None) -> dict | None:
@@ -136,7 +168,8 @@ def props_record(game: str, records: list | None = None) -> dict | None:
     文件也不算)。没有记录 = 上游自带 / 管理员手放, 或那条记录过期删了。"""
     for r in list_records() if records is None else records:
         if landed(r, game) and not (r.get('rollback') or {}).get('ok') and (
-                r.get('mode') != 'file' or str(r.get('filename') or '').lower() == PROPS_FILE):
+                r.get('mode') != 'file' or r.get('whole')
+                or PROPS_FILE in (r.get('files') or [str(r.get('filename') or '').lower()])):
             return r
     return None
 
@@ -146,10 +179,9 @@ def get_record(rid: str) -> dict | None:
 
 
 def delete_record(rid: str, with_files: bool = True) -> dict:
-    """删除单条记录; ``with_files`` 时连同该记录的留档文件一并删。
+    """删除单条记录; ``with_files`` 时连同该记录的留档文件一并删。还在处理、还在暂存区里的不能删。
 
-    records.jsonl 是只追加的, 删一条要整份重写 —— 先写临时文件再原子替换, 中途
-    出错不会把索引写坏。返回 ``{ok, error, files}``, files 是实际删掉的留档路径。
+    返回 ``{ok, error, files}``, files 是实际删掉的留档路径。
 
     注意: 删掉记录会让 ``find_by_sha`` 查不到这条内容, 也就是**同一个包可以重新
     上传**了 —— 这正是查重被误伤时的人工解法, 不是副作用。
@@ -160,24 +192,12 @@ def delete_record(rid: str, with_files: bool = True) -> dict:
     target = get_record(rid)
     if target is None:
         return {'ok': False, 'error': '记录不存在', 'files': []}
-
-    kept = []
+    if target.get('stage') == 'received':
+        return {'ok': False, 'error': '这次上传还在处理, 稍后再删', 'files': []}
+    if target.get('stage') in ACTIVE:
+        return {'ok': False, 'error': '还在暂存区, 请先在「暂存区」页通过或拒绝', 'files': []}
     try:
-        with open(RECORDS_FILE, encoding='utf-8') as f:
-            for line in f:
-                s = line.strip()
-                if not s:
-                    continue
-                try:
-                    if json.loads(s).get('id') == rid:
-                        continue
-                except json.JSONDecodeError:
-                    pass    # 坏行原样保留, 不在删单条时顺手丢数据
-                kept.append(s)
-        tmp = RECORDS_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(kept) + ('\n' if kept else ''))
-        os.replace(tmp, RECORDS_FILE)
+        _write_lines([s for s in _lines() if _line_id(s) != rid])
     except OSError as e:
         return {'ok': False, 'error': f'重写记录索引失败: {e}', 'files': []}
 
@@ -203,22 +223,18 @@ def delete_record(rid: str, with_files: bool = True) -> dict:
         # 报告页文件名带不可推导的随机串, 只能按记录里登记的路径删 —— 漏删就等于
         # 记录已消失、页面还挂在公网上
         _drop(resolve(str(target.get('report_file') or '')))
-        # 记录一删 /compile 就找不到它了, 暂存的新代码再留着只是白占地方
-        held = pending_of(target)
-        if held and drop_pending(target):
-            removed.append(os.path.relpath(os.path.dirname(held), DATA_DIR).replace('\\', '/'))
     return {'ok': True, 'error': '', 'files': removed}
 
 
 def clear_records() -> int:
-    """清空记录索引 (reviews/archives 里的留档文件保留, 可在文件页单独删)。"""
-    n = len(list_records())
+    """清空记录索引 (reviews/archives 里的留档文件保留, 可在文件页单独删)。还没处理完的留着。"""
+    records = list_records()
+    keep = {r['id'] for r in records if r.get('stage') in ACTIVE + ('received',)}
     try:
-        if os.path.isfile(RECORDS_FILE):
-            os.remove(RECORDS_FILE)
+        _write_lines([s for s in _lines() if _line_id(s) in keep])
     except OSError:
         return 0
-    return n
+    return len(records) - len(keep)
 
 
 # ==================== 到期清理 ====================
@@ -235,23 +251,20 @@ def _cutoff() -> str:
 
 
 def prune_records() -> tuple[int, set]:
-    """删掉过期的审核记录, 返回 (删了几条, 过期了但留着的记录号)。
+    """删掉过期的审核记录, 返回 (删了几条, 过期了但留着的记录号)。过期了也留的有两种:
 
-    只有一种过期了也留: 关闭审核时上传、之后没再审过的那条 —— 服务器上那份内容至今没人看过,
-    全靠它认出来 (announce 不许拿没审过的内容去 @全体), 删了就跟上游自带的老游戏分不清了。
+      · 还在暂存区里的;
+      · 关闭审核时上传、之后没再审过的那条 (2.0 以前的) —— 服务器上那份内容至今没人看过, 全靠它
+        认出来 (announce 不许拿没审过的内容去 @全体), 删了就跟上游自带的老游戏分不清了。
     """
     records, cutoff = list_records(), _cutoff()
     old = {r['id'] for r in records if (m := _RID_RE.match(str(r.get('id') or ''))) and m[1] < cutoff}
-    keep = {r['id'] for r in records if r.get('id') in old and r.get('verdict') == 'skip'
-            and props_record(r.get('folder') or r.get('deploy_name') or '', records) is r}
+    keep = {r['id'] for r in records if r.get('id') in old and (
+        r.get('stage') in ACTIVE
+        or r.get('verdict') == 'skip' and not r.get('approved') and props_record(game_of(r), records) is r)}
     drop = old - keep
     if drop:
-        with open(RECORDS_FILE, encoding='utf-8') as f:
-            lines = [s for s in f if s.strip() and _line_id(s) not in drop]
-        tmp = RECORDS_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            f.writelines(lines)
-        os.replace(tmp, RECORDS_FILE)
+        _write_lines([s for s in _lines() if _line_id(s) not in drop])
     return len(drop), keep
 
 
@@ -573,38 +586,15 @@ def cleanup_staging(rid: str):
     shutil.rmtree(os.path.join(STAGING_DIR, rid), ignore_errors=True)
 
 
-# ==================== 待重编暂存 ====================
-# 编译临时失败 (编译进程被占用、服务未就绪、超时…) 时, 新代码从 games/ 撤下来放进
-# pending/<记录号>/<名称>, games/ 先恢复成部署前的样子; /compile 再把它换回去编。
-# 只有某游戏**最近一条**落地记录的暂存是有用的 (/compile 只看那一条), 更新的上传
-# 一落地, 前一份就由 flow 调 drop_pending 收掉。
+# ==================== 暂存区的内容 ====================
 
-def pending_path(rid: str, name: str) -> str:
-    return os.path.join(PENDING_DIR, safe_filename(rid), name)
+def pending_dir(rec: dict) -> str:
+    """这条记录在暂存区里的内容: 整包就是游戏目录, 单文件更新只有传上来的那几个文件。"""
+    return os.path.join(PENDING_DIR, safe_filename(rec['id']), game_of(rec))
 
 
-def pending_of(rec: dict | None) -> str:
-    """记录登记的暂存的绝对路径; 没登记或文件已不在返回空串。"""
-    rel = str(((rec or {}).get('rollback') or {}).get('pending') or '')
-    full = resolve(rel)
-    root = os.path.realpath(PENDING_DIR)
-    if not full or not full.startswith(root + os.sep) or not os.path.exists(full):
-        return ''
-    return full
-
-
-def drop_pending(rec: dict | None) -> bool:
-    """删掉记录登记的暂存 (连同 pending/<记录号>/ 这一层)。"""
-    full = pending_of(rec)
-    if not full:
-        return False
-    unit = os.path.dirname(full)
-    # 只删 pending/<记录号>/ 这一层: 登记路径若被改成 pending/<x>, dirname 就是
-    # pending/ 本身, 那会把所有人的暂存一锅端
-    if os.path.dirname(unit) != os.path.realpath(PENDING_DIR):
-        return False
-    shutil.rmtree(unit, ignore_errors=True)
-    return not os.path.exists(unit)
+def drop_pending(rec: dict):
+    shutil.rmtree(os.path.join(PENDING_DIR, safe_filename(rec['id'])), ignore_errors=True)
 
 
 # ==================== 面板文件浏览 ====================
@@ -626,21 +616,14 @@ def resolve(rel: str) -> str | None:
 
 # 模块目录统计的固定展示顺序 (其后追加未知目录, 最后是根目录散文件)
 _KNOWN_DIRS = ('reviews', 'archives', 'backups', 'pending', 'diagnostics', 'staging')
-# 按「整夹」展示与删除的目录: backups/ 的备份单元、pending/ 的待重编暂存
+# 按「整夹」展示与删除的目录: backups/ 的备份单元、pending/ 的暂存区内容
 _UNIT_DIRS = {'backups': 'backup', 'pending': 'pending'}
 _ROOT_STAT = '(根目录)'
 
 
 def _backup_unit(rel: str) -> str:
-    """把 backups/ (及 pending/) 内文件的相对路径归到「备份单元」。
-
-    备份直接落在 backups/ 下 (不再分目标子目录): 目录备份是
-    backups/<名称>.<时间戳>/..., 单文件备份是 backups/<文件夹>/<文件>.<时间戳>。
-    单元取前两段 (backups/ 下的第一层条目), 面板按整夹展示与删除, 不展开内部
-    文件; 旧版 backups/lgtbot/... 整组聚合为一个 "lgtbot" 单元, 可整夹清理。
-    """
-    parts = rel.split('/')
-    return '/'.join(parts[:2])
+    """把 backups/ 与 pending/ 内文件的相对路径归到前两段 (那一层的文件夹), 面板按整夹展示与删除。"""
+    return '/'.join(rel.split('/')[:2])
 
 
 def list_entries() -> dict:
@@ -649,9 +632,8 @@ def list_entries() -> dict:
     返回 ``{'entries': [...], 'stats': [...]}``:
       · entries — 普通文件为 {path, display, size, mtime, viewable, kind:'file'};
         backups/ 内的文件聚合成 {path, display, size, mtime, count, kind:'backup'},
-        display 去掉 backups/ 前缀 (如 "lgtbot/gomoku.xxx"), 不展示内部文件;
-        pending/ 同样按 pending/<记录号> 聚合成 kind:'pending', display 为
-        「<记录号>/<游戏目录或文件名>」。
+        display 去掉 backups/ 前缀, 不展示内部文件; pending/ 同样按 pending/<记录号>
+        聚合成 kind:'pending', display 为「<记录号>/<游戏目录>」。
       · stats — 每个顶层模块目录的 {name, size, count}, 已知目录即使为空也列出。
     """
     init()
@@ -741,6 +723,9 @@ def delete_entry(rel: str) -> str:
                       if full.startswith(r + os.sep)), '')
         if not broot:
             return '只允许删除 backups 或 pending 下的文件夹'
+        unit = os.path.relpath(full, broot).split(os.sep)[0]
+        if any(r['id'] == unit and r.get('stage') in ACTIVE for r in list_records()):
+            return '这一份还在暂存区, 请在「暂存区」页通过或拒绝'
         shutil.rmtree(full, ignore_errors=True)
         if os.path.exists(full):
             return '删除失败, 文件可能被占用'

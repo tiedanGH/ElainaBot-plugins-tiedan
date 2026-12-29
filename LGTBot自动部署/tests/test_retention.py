@@ -7,6 +7,7 @@
    到没到期看名字里的时间, 不看文件修改时间;
 3. 配置、绑定、@全体 的账 / 记录 / 模板一概不碰, 名字里认不出时间的也不碰;
 4. 关闭审核时上传、之后没再审过的那条过期也留着 (连同留档): 全靠它认出那份内容没人看过;
+   还在暂存区里的也留着 (见 test_pending.py);
 5. 加载时清一次、此后每天一次; 有上传在跑就等会儿再来; 清理出错不影响下一次;
 6. 面板分页取得到全部记录。
 """
@@ -20,7 +21,7 @@ import types
 
 import _env
 
-store, config, flow, announce, webapi = _env.boot('store', 'config', 'flow', 'announce', 'webapi')
+store, config, flow, announce, webapi, tasks = _env.boot('store', 'config', 'flow', 'announce', 'webapi', 'tasks')
 ck = _env.Checker()
 store.init()
 DAY, NOW = 86400, time.time()           # 只取一次: 每次现取的话, 前后两处刚好跨秒就对不上
@@ -34,8 +35,11 @@ def rid(days, n=0):
     return f'{stamp(days)}-{n:04x}'
 
 
-def rec(id_, **kw):
-    return store.add_record({'id': id_, 'stage': 'deployed', 'mode': 'archive', 'verdict': 'pass', **kw})
+def rec(*rids, **kw):
+    """记几条 (直接追加: 一条条走 save_record 每次都要重写整个文件, 上千条太慢)。"""
+    with open(store.RECORDS_FILE, 'a', encoding='utf-8') as f:
+        for x in rids:
+            f.write(json.dumps({'id': x, 'stage': 'deployed', 'mode': 'archive', 'verdict': 'pass', **kw}, ensure_ascii=False) + '\n')
 
 
 def put(rel, days_mtime=0):
@@ -58,8 +62,7 @@ def ids():
 
 
 print('\n[1] 记录: 不限条数, 只看时间')
-for i in range(1500):
-    rec(rid(80, i))
+rec(*(rid(80, i) for i in range(1500)))
 ck('1500 条都没满 90 天 → 一条不少', store.prune_records() == (0, set()) and len(ids()) == 1500)
 wipe()
 want = [rid(d) for d in (89.9, 30, 0)]
@@ -141,7 +144,7 @@ NAPS, RUNS = [], []
 async def nap(sec):
     NAPS.append(sec)
     if sec == flow._ROTATE_RETRY:
-        flow._busy = False                  # 等的这会儿, 上传跑完了
+        tasks.uploading = False             # 等的这会儿, 上传跑完了
     if len(NAPS) >= 4:
         raise asyncio.CancelledError
 
@@ -156,7 +159,7 @@ def prune_files(keep):
 real = flow.asyncio, store.prune_records, store.prune_files
 flow.asyncio = types.SimpleNamespace(sleep=nap, to_thread=asyncio.to_thread)
 store.prune_records, store.prune_files = lambda: (2, {'keep-me'}), prune_files
-flow._busy = True
+tasks.uploading = True
 try:
     asyncio.run(flow._rotate())
 except asyncio.CancelledError:
@@ -167,12 +170,9 @@ ck('之后每天一次, 出错的那天也照常等到明天', NAPS[1:] == [8640
 ck('  要保的记录号传给了文件清理', RUNS[0] == {'keep-me'})
 src = io.open(os.path.join(_env.TEST_ENV, 'main.py'), encoding='utf-8').read()
 ck('加载插件时就开始', re.search(r'async def _on_load\(\):[\s\S]*?\n    flow\.start\(\)[\s\S]*?async def _on_unload', src))
-started, spawn = [], flow._spawn
-flow._spawn = started.append
-flow.start()
-flow._spawn = spawn
-ck('  起的就是清理任务', len(started) == 1 and started[0].__name__ == '_rotate')
-started[0].close()
+with _env.no_tasks(tasks) as started:
+    flow.start()
+ck('  起的是接着干活的和清理的', started == ['_work', '_rotate'], started)
 
 print('\n[5] 面板: 分页')
 wipe()

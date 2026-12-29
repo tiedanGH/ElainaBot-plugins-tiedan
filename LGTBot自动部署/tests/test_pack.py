@@ -21,7 +21,7 @@ import zipfile
 
 import _env
 
-store, config, download, flow = _env.boot('store', 'config', 'download', 'flow')
+store, config, download, flow, tasks = _env.boot('store', 'config', 'download', 'flow', 'tasks')
 ck = _env.Checker()
 store.init()
 
@@ -164,15 +164,15 @@ def run(arg, ev=None, fresh=True):
     if fresh:
         download._last.clear()
     spawned = []
-    saved = flow._spawn
-    flow._spawn = lambda coro: (spawned.append(coro), None)[1]
+    saved = tasks.spawn
+    tasks.spawn = lambda coro: (spawned.append(coro), None)[1]
     s = len(SENT)
     try:
         asyncio.run(download.handle(ev, arg))
         for coro in spawned:
             asyncio.run(coro)
     finally:
-        flow._spawn = saved
+        tasks.spawn = saved
     return SENT[s:], bool(spawned)
 
 
@@ -285,8 +285,8 @@ ck('主人连着下不受冷却限制', sp1 and sp2, said2)
 # 并发: 第一个的后台任务还没跑完, 第二条指令就到了
 download._last.clear()
 spawned = []
-saved = flow._spawn
-flow._spawn = lambda coro: (spawned.append(coro), None)[1]
+saved = tasks.spawn
+tasks.spawn = lambda coro: (spawned.append(coro), None)[1]
 s = len(SENT)
 try:
     async def two():
@@ -300,7 +300,7 @@ try:
     for coro in spawned:
         asyncio.run(coro)
 finally:
-    flow._spawn = saved
+    tasks.spawn = saved
 ck('发完释放标记', download._busy is False)
 said, spawned = run('pk_game', Ev(user='u2'), fresh=False)
 ck('  释放后后一个人能下了', spawned, said)
@@ -324,23 +324,23 @@ def boom(coro):
     raise RuntimeError('建不了任务')
 
 
-saved = flow._spawn
-flow._spawn = boom
+saved = tasks.spawn
+tasks.spawn = boom
 try:
     asyncio.run(download.handle(Ev(user='u9'), 'pk_game'))
     ck('建任务失败 → 异常照常抛出', False, '没抛')
 except RuntimeError:
     ck('建任务失败 → 异常照常抛出', True)
 finally:
-    flow._spawn = saved
+    tasks.spawn = saved
 ck('  且不留着占位标记', download._busy is False)
 
 print('\n[8] zip 文件名: 群里看得到, 目录名过了审才用')
 _seq = iter(range(1000))
 
 
-def rec(verdict, stage='deployed', folder='pk_game'):
-    store.add_record({'id': f'rz-{next(_seq)}', 'stage': stage, 'folder': folder, 'verdict': verdict})
+def rec(verdict, stage='deployed', folder='pk_game', **kw):
+    store.save_record({'id': f'rz-{next(_seq)}', 'stage': stage, 'folder': folder, 'verdict': verdict, **kw})
 
 
 ck('没有上传记录 (上游自带 / 管理员手放) → 用目录名', download._zip_name('pk_game') == 'pk_game.zip')
@@ -349,11 +349,14 @@ for verdict, stage, want, why in (
         ('force', 'deployed', 'lgtbot_game.zip', 'force 强制上传'),
         ('pass', 'deployed', 'pk_game.zip', '审核通过'),
         ('fail', 'review', 'pk_game.zip', '之后又来一个没落地的 (不算)'),
+        ('pass', 'staged', 'pk_game.zip', '之后又来一个等复审的 (不算)'),
         ('skip', 'recompile', 'lgtbot_game.zip', '重新编译, 沿用的是 skip'),
         ('pass', 'recompile', 'pk_game.zip', '重新编译, 沿用的是 pass')):
     rec(verdict, stage)
     got = download._zip_name('pk_game')
     ck(f'最近一次: {why} → {want}', got == want, got)
+rec('skip', approved=1)
+ck('没做 AI 审核、但人工复审通过了 → 用目录名', download._zip_name('pk_game') == 'pk_game.zip')
 rec('skip', 'deployed', folder='pk_empty')
 ck('别的目录的记录不串', download._zip_name('pk_game') == 'pk_game.zip')
 rec('force')

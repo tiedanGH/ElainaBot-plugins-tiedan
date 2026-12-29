@@ -1,4 +1,4 @@
-"""LGTBot 编译 API 客户端 — 审核通过部署后自动请求单目标编译。
+"""LGTBot 编译 API 客户端 — 上线时请求单目标编译 (由 pending.py 调用)。
 
 对接主框架插件 LGTBot_ElainaBot 开放的编译 API
 (``plugins/LGTBot_ElainaBot/mod/webui/build_api.py``, 路由以 auth=False 注册,
@@ -25,7 +25,7 @@
     - 200 {success, available, reason, compile_status, building, build, mode, active_matches}
       HTTP 恒 200 = 探测本身成功; 服务可不可用看响应体的 available (与 compile 同源
       判定, 不会出现探测说可用、紧接着 compile 就 409) / 401 token 缺失或错误
-      只给面板的「测试接口」按钮用 (见 probe_status), 不入上传流程、不写记录
+      面板的「测试接口」按钮用, 上线与沙箱编译之前也用它看正式环境是不是正编着 (见 probe_status)
   · ``POST /api/ext/lgtbot/planned-restart`` 开 / 关计划重启维护模式
     (webui/restart_api.py, 与编译 API 同一枚 token)
     body ``{"enable": bool, "auto": bool=false, "reason": "文本(≤200)"}``
@@ -37,7 +37,7 @@
 本客户端按配置 ``compile_timeout`` (默认 180s) 等待; 超时即调 terminate 取消
 编译, 返回 status='timeout'。所有结果归一为:
 
-    {'status': 'success'|'failed'|'timeout'|'error'|'invalid'|'misconfig'|'disabled',
+    {'status': 'success'|'failed'|'timeout'|'error'|'invalid'|'misconfig',
      'ok': bool, 'new': bool, 'error': str, 'http_status': int,
      'elapsed_sec': float|None, 'active_matches': int|None,
      'returncode': int|None, 'log_tail': str, 'terminate': dict|None, 'raw': str}
@@ -45,8 +45,7 @@
 status 含义: success=编译成功; failed=API 明确返回失败(含 4xx/5xx);
 misconfig=面板填的编译 API 地址不是完整 URL (发请求前就拦下);
 timeout=等待超时已发取消; error=网络/未知异常; invalid=目标名不符合 API 白名单
-(含中文等, 不发请求); disabled=面板未启用自动编译。new 回显本次是否按新游戏
-完整编译。
+(含中文等, 不发请求)。new 回显本次是否按新游戏完整编译。
 """
 
 from __future__ import annotations
@@ -58,8 +57,6 @@ import time
 from urllib.parse import urlsplit
 
 import aiohttp
-
-from . import config
 
 # 与 LGTBot page_build._TARGET_RE 一致: 不合规的目标名连请求都不必发
 _TARGET_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_\-]{0,62}$')
@@ -91,20 +88,14 @@ def base_url(cfg: dict) -> str:
 def url_error(cfg: dict) -> str:
     """校验面板填的编译 API 地址, 没问题返回空串。
 
-    非做不可的理由: aiohttp 拿到缺 scheme / 缺主机的地址会直接抛
-    ``InvalidUrlClientError``, 而那个异常被兜底 catch 成 status='error' ——
-    error 本意是「网络抖动」, 归类为**临时问题**, 于是提示用户「稍后 /compile
-    重试」并一直放行重编。可地址填错了重试一万次也还是错的。所以在发请求前就
-    拦下来, 单独归一个 misconfig 状态: 不是临时问题, 也不是上传者的代码问题。
+    不拦的话, aiohttp 拿到缺 scheme / 缺主机的地址会抛 ``InvalidUrlClientError``, 被当成网络抖动 ——
+    可地址填错了重试一万次也还是错的, 所以单独归一个 misconfig, 直接说清该改哪里。
     """
     url = str((cfg or {}).get('compile_url') or '').strip()
     if not url:
         return ''                       # 留空 = 自动指向本机框架端口, 合法
     parts = urlsplit(url)
     if parts.scheme.lower() not in ('http', 'https') or not parts.netloc:
-        # 举例写 localhost 而不是 127.0.0.1: 这段会经 review.mask_addr 遮蔽 IP:端口
-        # 再进群消息与报告页, 写成 IP 会被抹成「(已隐藏)」, 这条建议就白给了。
-        # 「」也去掉 —— _clean_display 会把它们剥掉 (那对符号在群消息里另有用途)
         return (f'编译 API 地址 {url[:80]} 不是完整的 URL '
                 '(需要 http:// 或 https:// 加主机名)。请在面板的编译接口设置里改成完整地址')
     return ''
@@ -148,7 +139,6 @@ async def terminate(cfg: dict) -> dict:
 async def probe_status(cfg: dict) -> dict:
     """``GET /build/status`` —— 只读探测编译服务此刻可不可用, 不触发任何动作。
 
-    只给面板的「测试接口」按钮用: 不写审核记录、不进留档, 也不参与上传流程。
     HTTP 200 只代表**探测本身**成功, 服务可不可用要看响应体的 ``available``
     (与 compile 同源判定, 所以不会出现探测说可用、紧接着 compile 就 409)。
 
@@ -189,13 +179,10 @@ async def request_compile(game: str, cfg: dict, is_new: bool = False) -> dict:
     走增量编译。
     """
     is_new = bool(is_new)
-    if not cfg.get('compile_enabled', True):
-        return _result('disabled', new=is_new, error='自动编译未启用')
     cfg_err = url_error(cfg)
     if cfg_err:
         return _result('misconfig', new=is_new, error=cfg_err)
     if not _TARGET_RE.match(game or ''):
-        # error 会进群消息 (flow._compile_reason): 不带目录名, 那是上传者起的
         return _result('invalid', new=is_new,
                        error='目录名不符合编译 API 命名规则 '
                              '(仅字母/数字/下划线/连字符, 首字符为字母或下划线)')
@@ -335,68 +322,7 @@ STATUS_LABELS = {
     'error': '编译异常',
     'invalid': '目标名非法',
     'misconfig': '编译接口配置有误',
-    'disabled': '未启用编译',
-    'skipped': '未编译',
 }
-
-
-def is_transient(result: dict) -> bool:
-    """这次编译失败是不是「同一份源码过会儿再编就可能过」的临时问题。
-
-    这条判据决定给上传者的出路, 也决定 /compile 放不放行:
-
-    · 编译器真跑起来并报错 (API 500, 带 returncode 与 log_tail) → **代码本身编不过**。
-      同一份源码重编一百次还是同样的错, 唯一的出路是改完重新上传;
-    · 409 已有编译在进行、503 编译服务未就绪、504 服务端超时、本地等待超时、网络
-      异常 → 跟这份源码无关, 过会儿重编就行 —— /compile 存在的意义就是这几种。
-
-    其余 (400/invalid 目标名非法、401 token 错、misconfig 接口地址填错) 两条路都不对症,
-    一律按非临时处理, 交给被 @ 的开发者 (needs_admin)。misconfig 尤其不能算临时 —— 地址填错了重试
-    一万次还是错的, 而它原先会以 InvalidUrlClientError 的形态落进 status='error'。
-    """
-    if not result or result.get('ok'):
-        return False
-    if result.get('returncode') is not None:
-        return False
-    if result.get('status') in ('timeout', 'error'):
-        return True
-    return int(result.get('http_status') or 0) in (409, 503, 504)
-
-
-def needs_reupload(result: dict) -> bool:
-    """这次失败之后, 上传者是不是**只剩改完重传**这一条路 (/compile 不放行)。
-
-    编译器报错 (及其余非临时失败) 与目标名非法属于这类; 临时问题、接口地址配错、
-    没开自动编译都还能 /compile。它同时决定两件事, 放在一处免得两边走岔:
-
-    · flow.handle_recompile 拒不拒 /compile;
-    · 失败后服务器上的新代码怎么收: 是 → 直接撤掉 (这份代码不会再被用到);
-      否 → 挪进 data/pending/ 暂存, 等 /compile 换回去再编。两种都会先把
-      games/ 恢复成部署前的样子 —— 编不过 (或还没验证过) 的代码留在那里, 下次
-      完整编译就会卡在它身上。
-    """
-    if not result or result.get('ok'):
-        return False
-    st = result.get('status')
-    if st == 'invalid':
-        return True
-    return st == 'failed' and not is_transient(result)
-
-
-def needs_admin(result: dict) -> bool:
-    """这次失败是不是只有管理员处理得了 —— 服务器 / 配置那边的问题, 上传者做什么都没用。
-
-    接口地址配错 (misconfig)、目标名过不了 API 白名单 (invalid; 新游戏在 flow.handle 就按更严
-    的规矩拦了, 走到这里的只剩服务器上已有的老目录), 以及既没有编译器输出、又不是临时问题的
-    拒绝 (401 token 错、400、404 之类)。flow 据此决定 @ 谁: 这些 @ 开发者; 编译器报错 (改代码
-    重传) 与临时问题 (稍后 /compile) 是上传者自己能处理的, @ 上传者。
-    """
-    if not result or result.get('ok'):
-        return False
-    st = result.get('status')
-    if st in ('misconfig', 'invalid'):
-        return True
-    return st == 'failed' and result.get('returncode') is None and not is_transient(result)
 
 
 def describe(result: dict) -> str:

@@ -13,7 +13,7 @@ import zipfile
 
 import _env
 
-archive, flow = _env.boot('archive', 'flow')
+archive, flow, tasks = _env.boot('archive', 'flow', 'tasks')
 ck = _env.Checker()
 LIMITS = {'max_files': 2000, 'max_uncompressed': 200 * 1048576, 'text_budget': 150000}
 
@@ -93,7 +93,7 @@ i_h = src.find('except archive.HiddenMemberError')
 i_a = src.find('except archive.ArchiveError')
 ck('flow 里子类 except 排在父类之前 (否则永远命中不到)', 0 < i_h < i_a, (i_h, i_a))
 ck('走独立 stage=hidden', "record.update(stage='hidden'" in src)
-ck('不 @ 开发者', 'notify=False' in src[i_h:i_a], src[i_h:i_a][:200])
+ck('不 @ 开发者', 'notify_dev=False' in src[i_h:i_a], src[i_h:i_a][:200])
 
 print('\n[6] 单文件: 拦在下载之前')
 GAMES = os.path.join(_env.SANDBOX, 'games')
@@ -111,20 +111,16 @@ def handle(filename, argline='demo', force=False):
         return {'id': 'm'}
 
     ev.reply, ev.send_to_group = send, send
-    spawned = []
-    saved = (flow.config.all_config, flow.quoted.extract_file_ref, flow._spawn,
-             flow.store.perm_get)
+    saved = flow.config.all_config, flow.quoted.extract_file_ref, flow.store.perm_get
     flow.config.all_config = lambda refresh=False: CFG
     flow.quoted.extract_file_ref = lambda e, allow_any=False: {
         'url': 'u', 'filename': filename, 'source': 'attachment'}
-    flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
     flow.store.perm_get = lambda g: {'user_id': 'U1', 'username': 'x'}
     try:
-        ok = asyncio.run(flow.handle(ev, argline, force))
+        with _env.no_tasks(tasks) as spawned:
+            ok = asyncio.run(flow.handle(ev, argline, force))
     finally:
-        (flow.config.all_config, flow.quoted.extract_file_ref, flow._spawn,
-         flow.store.perm_get) = saved
-        flow._busy = False
+        flow.config.all_config, flow.quoted.extract_file_ref, flow.store.perm_get = saved
     return ok, (ev.sent[-1] if ev.sent else ''), spawned
 
 

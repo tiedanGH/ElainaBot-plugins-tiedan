@@ -9,10 +9,9 @@
 
 发什么 (插件目录 CLAUDE.md 的回显规则): 模板由管理员在面板维护 (templates.py), 上传者只能从里面
 选一个, 自己写不了内容 —— @全体 是 bot 能发的影响最大的消息, 发出去又撤不回来。填进模板的是服务器
-上 mygame.cc 里的游戏名、简介、开发者**原文**: 那几个字随游戏包审过 (force 是主人本人发起, 算人工
-审过; 没有上传记录的是上游自带 / 管理员手放的老游戏, 名字和简介本来就在 LGTBot 的游戏列表里)。
-只有关闭审核时上传的没人看过, 要先正常上传过审一次。审核标准没有专门查引流, 带链接、号码的简介
-这里再挡一道 (_AD_RE)。
+上 mygame.cc 里的游戏名、简介、开发者**原文**: 上线之前管理员都看过 (force 是主人本人发起, 也算;
+没有上传记录的是上游自带 / 管理员手放的老游戏, 名字和简介本来就在 LGTBot 的游戏列表里)。只有 2.0
+以前关着审核上传的没人看过, 要先重新上传过审一次。带链接、号码的简介这里再挡一道 (_AD_RE)。
 
 什么时候发: 只填时间 (9:00–22:00), 不选日期 —— 今天过了就明天, 那天被占了就往后顺延。
 每群每天 1 次是 QQ 的限制, 由 LGTBot 把关; 「最少隔几天」是本插件的配置, 在这里算。
@@ -28,7 +27,6 @@ import asyncio
 import json
 import os
 import re
-import sys
 import time
 import unicodedata
 from collections import Counter
@@ -38,7 +36,7 @@ import aiohttp
 
 from core.base.logger import PLUGIN, get_logger
 
-from . import archive, config, deploy, download, flow, preview, review, store, templates
+from . import archive, config, deploy, download, notify, preview, review, store, tasks, templates
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -80,7 +78,6 @@ _AD_RE = re.compile(
     r'https?:|www\.'
     r'|[a-z0-9-]+\.(?:com|cn|net|org|top|xyz|cc|site|vip|club|shop|icu|io|me|tv|gg)(?![a-z0-9])'
     r'|\d(?:[\s-]?\d){5,}|加群|群号|q群|qq|扣扣|微信|公众号|二维码|联系方式|私聊', re.IGNORECASE)
-_MD_ESCAPE = str.maketrans({c: '\\' + c for c in '\\#*_`~[]|'})
 _DESC_MAX, _DEV_MAX = 60, 30
 
 # 接口拒绝时群里的说法; 只有固定文案, 接口返回的原文不进群
@@ -111,12 +108,12 @@ async def handle(event, argline: str) -> bool:
         log.info(f'群 {event.group_id} 未启用或不在允许列表, 忽略 /announce')
         return False
     if not is_open(cfg):
-        await flow._send(event, '❌ @全体 功能还没有开启')
+        await notify.send(event, '❌ @全体 功能还没有开启')
         return False
 
     args = (argline or '').split()
     if not args:
-        await flow._send(event, _mine(event.user_id or ''))
+        await notify.send(event, _mine(event.user_id or ''))
         return True
     game, rest = args[0], args[1:]
     if not rest and game.lower() not in ('help', '帮助'):
@@ -126,28 +123,28 @@ async def handle(event, argline: str) -> bool:
     elif len(rest) == 2:
         action = _book
     else:
-        await flow._send(event, USAGE)
+        await notify.send(event, USAGE)
         return False
     err = _access_error(event, game)
     if err:
-        await flow._send(event, f'❌ {err}')
+        await notify.send(event, f'❌ {err}')
         return False
 
     if action is _show:
         text = await _show(event, cfg, game)
         if text:
-            await flow._send(event, text)
+            await notify.send(event, text)
         return True
-    # 判定与置位之间不能有 await (理由同 flow._busy)
+    # 判定与置位之间不能有 await, 否则两条一起来会都放行
     if _busy:
-        await flow._send(event, '⏳ 正在处理另一条预约, 请稍后再试')
+        await notify.send(event, '⏳ 正在处理另一条预约, 请稍后再试')
         return False
     _busy = True
     try:
         text = await action(event, cfg, game, rest)
     finally:
         _busy = False
-    await flow._send(event, text)
+    await notify.send(event, text)
     return True
 
 
@@ -196,7 +193,7 @@ def _mine(user_id: str) -> str:
         item = items.get(game, {})
         state = mark(item)['state']
         found.setdefault(state, []).append(
-            game.translate(_MD_ESCAPE) + (f' ({_when(item.get("send_at"))})' if state == 'booked' else ''))
+            notify.escape(game) + (f' ({_when(item.get("send_at"))})' if state == 'booked' else ''))
     lines = ['📣 @全体 使用记录：']
     lines += [f'{label} ({len(found[state])}): ' + '、'.join(found[state]) for state, label in _GROUPS if state in found]
     if hidden:
@@ -291,7 +288,7 @@ async def _book(event, cfg: dict, game: str, args: list) -> str:
             store.at_all_log_add(id=tid, folder=game, title=props['name'], template=name, content=content,
                                  user_id=event.user_id or '', booked_at=time.time(), send_at=when.timestamp(),
                                  status='booked', detail='', done_at=0)
-            flow._spawn(_watch(game, tid))
+            tasks.spawn(_watch(game, tid))
             log.info(f'📣 {game} 已预约 @全体: {when:%Y-%m-%d %H:%M}, 模板「{name}」')
             lines = [f'✅ 《{props["title"]}》已预约 @全体: {_when(when.timestamp())}', f'📝 模板: {name}']
             if when != slots[0]:
@@ -349,22 +346,9 @@ async def _state(cfg: dict, game: str, props: dict) -> tuple[str, str]:
     return 'free', note
 
 
-_BOOT_ATTR = '_lgtdeploy_booted_at'
-
-
-def _booted_at() -> float:
-    """这个进程第一次加载本插件的时刻。
-
-    挂在 sys 上: 插件热重载会换掉本模块, sys 不会; LGTBot 重启是 os.execv 换掉整个进程
-    (本插件与它同进程), 记号自然消失、重新记一次 —— 两者正好这样分开。"""
-    if not getattr(sys, _BOOT_ATTR, 0):
-        setattr(sys, _BOOT_ATTR, time.time())
-    return getattr(sys, _BOOT_ATTR)
-
-
 def _waiting(item: dict) -> bool:
     """新游戏编译成功之后还没重启过: 引擎启动时才加载新游戏, 现在 @全体 大家也玩不了。"""
-    return float(item.get('new_since') or 0) > _booted_at()
+    return float(item.get('new_since') or 0) > tasks.booted_at()
 
 
 def _drop(game: str, item: dict, status: str = '', detail: str = '') -> bool:
@@ -419,16 +403,18 @@ async def _settle(cfg: dict, game: str, item: dict, tell: bool = False) -> tuple
 # ==================== 内容 ====================
 
 def _unreviewed(game: str, records: list | None = None) -> bool:
-    """服务器上这份 mygame.cc 是不是没人审过: 最近一次写它的那次上传, 审核是关着的。"""
-    return (store.props_record(game, records) or {}).get('verdict') == 'skip'
+    """服务器上这份 mygame.cc 是不是没人审过: 最近一次写它的那次上传审核是关着的, 又没经过人工复审。"""
+    rec = store.props_record(game, records) or {}
+    return rec.get('verdict') == 'skip' and not rec.get('approved')
 
 
 def _fresh(game: str) -> bool:
     """是不是最近才经本插件上线的新游戏 (用哪些模板)。"""
     rec = next((r for r in store.list_records() if store.landed(r, game)
-                and r.get('is_new') and (r.get('compile') or {}).get('ok')), None)
+                and r.get('is_new') and (r.get('compile') or {}).get('ok')), {})
     try:
-        since = time.mktime(time.strptime(str((rec or {}).get('time')), '%Y-%m-%d %H:%M:%S'))
+        # 2.0 以前的记录没有 live_at: 那时上传完当场就上线
+        since = rec.get('live_at') or time.mktime(time.strptime(str(rec.get('time')), '%Y-%m-%d %H:%M:%S'))
     except ValueError:
         return False
     return time.time() - since < _FRESH_DAYS * 86400
@@ -460,14 +446,14 @@ def _props(game: str) -> tuple[dict, str]:
         return {}, '游戏名里有链接或号码, 不能用来 @全体'
     raw = [review._parse_prop(src, k) for k in ('description_', 'developer_')]
     desc, dev = _plain(raw[0], _DESC_MAX), _plain(raw[1], _DEV_MAX)
-    return {'name': name, 'title': name.translate(_MD_ESCAPE), 'fresh': _fresh(game),
+    return {'name': name, 'title': notify.escape(name), 'fresh': _fresh(game),
             'values': {'game': name, 'desc': desc, 'author': dev, 'folder': game},
             'cut': any(r.strip() and not kept for r, kept in zip(raw, (desc, dev)))}, ''
 
 
 def _values(props: dict, user_id: str, raw: bool = False) -> dict:
     """模板参数 (templates.PARAMS)。正文按 markdown 解析, 要转义; 按钮 (``raw``) 用原文。"""
-    vals = props['values'] if raw else {k: v.translate(_MD_ESCAPE) for k, v in props['values'].items()}
+    vals = props['values'] if raw else {k: notify.escape(v) for k, v in props['values'].items()}
     return {**vals, 'user_id': str(user_id or '')}
 
 
@@ -596,39 +582,18 @@ def _why(res: dict) -> str:
 
 
 def _refused(cfg: dict, what: str, res: dict) -> str:
-    at = flow._mentions(cfg) if res['code'] in _ADMIN_CODES else ''
+    at = notify.mentions(cfg) if res['code'] in _ADMIN_CODES else ''
     return f'❌ {what}: {_why(res)}\n' + (f'{at} 请检查' if at else '请稍后再试')
 
 
-# ==================== 没有事件对象时往群里说话 ====================
-
-def _sender(appid: str):
-    """按 appid 取机器人的发送器; 还没连上 (刚启动) 返回 None。"""
-    try:
-        from core.application import get_app
-        return getattr(get_app().get_bot(str(appid or '')), 'sender', None)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-async def _tell(item: dict, text: str) -> bool:
-    sender = _sender(item.get('appid'))
-    if sender is None or not item.get('group_id'):
-        return False
-    try:
-        ret = await sender.send_to_group(item['group_id'], text)
-    except Exception as e:  # noqa: BLE001
-        log.warning(f'@全体 结果通知发送失败: {e}')
-        return False
-    return bool(ret[0] if isinstance(ret, tuple) else ret)
-
+# ==================== 到点核对 ====================
 
 async def _tell_lost(game: str, item: dict, detail: str = ''):
     """告诉约的人这次没发成 (附原因) 或被管理员取消了, 机会已经退回。"""
     props, err = _props(game)
     name = '你的游戏' if err else f'《{props["title"]}》'
     why = f'没有发出\n❗ 原因: {detail}' if detail else '已被管理员取消'
-    await _tell(item, f'⚠️ {name}约在 {_when(item.get("send_at"))} 的 @全体 {why}\n'
+    await notify.tell(item, f'⚠️ {name}约在 {_when(item.get("send_at"))} 的 @全体 {why}\n'
                       f'机会已退回, 可以重新预约: /ann {game}\n<@{item.get("user_id")}>')
 
 
@@ -650,11 +615,10 @@ async def _watch(game: str, task_id: str):
 
 
 def start():
-    """插件加载时调用 (在事件循环里): 记下启动时刻, 接着核对还没出结果的预约。"""
-    _booted_at()
+    """插件加载时调用 (在事件循环里): 接着核对还没出结果的预约。"""
     for game, item in store.at_all_items().items():
         if item.get('state') == 'booked':
-            flow._spawn(_watch(game, str(item.get('task_id') or '')))
+            tasks.spawn(_watch(game, str(item.get('task_id') or '')))
 
 
 # ==================== 面板 ====================

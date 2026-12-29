@@ -9,7 +9,7 @@
 框架一次性 base64 上传, 超过自动走分片上传。
 
 zip 里套一层 ``<目录名>/`` —— 与 /upload 收的压缩包同一个结构, 下载下来改完可以原样
-传回去 (deploy.deploy_archive 会把同名顶层目录提上来)。
+传回去。
 
 只打包普通文件: 符号链接一律跳过、目录链接不进入 —— 链接可能指到游戏目录以外, 打进去
 就把服务器上别的文件带出去了。zip 在内存里拼, 不在插件目录落盘: 一来不留垃圾, 二来游戏
@@ -27,7 +27,7 @@ import zipfile
 
 from core.base.logger import PLUGIN, get_logger, report_error
 
-from . import config, deploy, flow, store
+from . import config, deploy, notify, store, tasks
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
 
@@ -36,7 +36,7 @@ MAX_BYTES = 200 * 1024 * 1024        # QQ 官方单个文件上限
 # 字典, core 里没人读 —— 只能在这里自己限
 _COOLDOWN = 120
 _last: dict = {}                     # user_id → 上次受理下载的时刻 (time.monotonic)
-# 同一时间只打包 / 上传一个: 同步标记, 判定与置位之间没有 await (理由同 flow._busy)
+# 同一时间只打包 / 上传一个: 同步标记, 判定与置位之间没有 await (理由见 flow.handle)
 _busy = False
 
 # 发送失败时 event.error 里常见的错误码 (官方文档「上传富媒体文件」的错误码表)
@@ -107,12 +107,11 @@ def _zip_name(name: str) -> str:
     """发出去的 zip 文件名: 目录名能复述才用它, 否则用一个中性的名字。
 
     文件名会显示在群里的文件卡片上, 同样受「没过审的用户输入不进群」约束 (插件目录
-    CLAUDE.md)。经 /upload 落地的目录, 名字在送审正文里, 最近一次落地审核通过
-    (flow._reviewed) 才算过了审; force 与面板关了审核的 (verdict=force/skip) 根本没审,
-    不用它的名字。没有上传记录的是上游自带或管理员手放的, 不是群友打的字, 照用。
+    CLAUDE.md): 最近一次上线过了审 (store.reviewed) 才用目录名, 强制上传的不用。
+    没有上传记录的是上游自带或管理员手放的, 不是群友打的字, 照用。
     """
     rec = store.last_game_record(name)
-    if rec is None or flow._reviewed(rec):
+    if rec is None or store.reviewed(rec):
         return f'{name}.zip'
     return 'lgtbot_game.zip'
 
@@ -141,41 +140,41 @@ async def handle(event, argline: str) -> bool:
     owner = _is_owner(event)
     if not cfg.get('enabled'):
         if owner:
-            await flow._send(event, '❌ 插件已在后台面板关闭, 请先启用')
+            await notify.send(event, '❌ 插件已在后台面板关闭, 请先启用')
         return False
     if not owner and not config.is_group_allowed(event.group_id):
         log.info(f'群 {event.group_id or "(私聊)"} 不在允许列表, 忽略 /download')
         return False
     args = (argline or '').split()
     if len(args) != 1:
-        await flow._send(event, '❌ 用法: /download <文件夹名>\n'
+        await notify.send(event, '❌ 用法: /download <文件夹名>\n'
                                 '把 lgtbot 下这个游戏目录打包成 zip 上传压缩包')
         return False
     name = args[0]
     name_err = deploy.bad_name(name)
     if name_err:
-        await flow._send(event, f'❌ 文件夹{name_err}')
+        await notify.send(event, f'❌ 文件夹{name_err}')
         return False
     target = config.upload_target()
     target_err = deploy.check_target(target)
     if target_err:
-        await flow._send(event, f'❌ {target_err}')
+        await notify.send(event, f'❌ {target_err}')
         return False
     path = find_game(target, name)
     if not path:
-        await flow._send(event, '❌ 上传目录下没有这个游戏目录')
+        await notify.send(event, '❌ 上传目录下没有这个游戏目录')
         return False
 
     # 限流放在参数都校验过之后: 打错名字不该白白吃掉一次冷却。
     # 从判定到置位、建任务之间不能有 await (回完一句就 return 的除外), 否则并发的指令会一起受理
     if _busy:
-        await flow._send(event, '⏳ 已有下载任务正在处理, 请稍后再试')
+        await notify.send(event, '⏳ 已有下载任务正在处理, 请稍后再试')
         return False
     uid = str(getattr(event, 'user_id', '') or '')
     now = time.monotonic()
     wait = _COOLDOWN - (now - _last[uid]) if uid in _last and not owner else 0
     if wait > 0:
-        await flow._send(event, f'⏳ 下载冷却中, 请 {math.ceil(wait)} 秒后再试')
+        await notify.send(event, f'⏳ 下载冷却中, 请 {math.ceil(wait)} 秒后再试')
         return False
     for k in [k for k, t in _last.items() if now - t >= _COOLDOWN]:     # 冷却过了就不必再记
         del _last[k]
@@ -183,7 +182,7 @@ async def handle(event, argline: str) -> bool:
     _busy = True
     try:
         # 打包 + 上传放后台: 大文件分片上传可能超过框架给处理器的 300 秒
-        flow._spawn(_run(event, path, name))
+        tasks.spawn(_run(event, path, name))
     except Exception:
         _busy = False
         raise
@@ -193,28 +192,28 @@ async def handle(event, argline: str) -> bool:
 async def _run(event, path: str, name: str):
     global _busy
     try:
-        await flow._send(event, '📦 正在打包, 请稍候…')
+        await notify.send(event, '📦 正在打包, 请稍候…')
         try:
             data, count = await asyncio.to_thread(pack, path, name, MAX_BYTES)
         except TooLarge:
-            await flow._send(event, f'❌ 打包后超过 {MAX_BYTES // 1048576} MB (QQ 单个文件上限), 无法发送')
+            await notify.send(event, f'❌ 打包后超过 {MAX_BYTES // 1048576} MB (QQ 单个文件上限), 无法发送')
             return
         except OSError as e:
             log.warning(f'打包游戏目录失败 ({path}): {e}')
-            await flow._send(event, '❌ 打包失败 (服务器读盘出错), 详情见日志')
+            await notify.send(event, '❌ 打包失败 (服务器读盘出错), 详情见日志')
             return
         if not count:
-            await flow._send(event, '❌ 这个游戏目录是空的')
+            await notify.send(event, '❌ 这个游戏目录是空的')
             return
         size = f'{len(data) / 1048576:.2f} MB'
         sent = await event.reply_file(data, f'📦 共 {count} 个文件, {size}', file_name=_zip_name(name))
         if sent is None:
-            await flow._send(event, f'❌ 文件发送失败 ({_api_error(event)})')
+            await notify.send(event, f'❌ 文件发送失败 ({_api_error(event)})')
             return
         log.info(f'已发送打包的游戏目录 {name} ({count} 个文件, {size})')
     except Exception as e:  # noqa: BLE001 — 兜底: 未预期的异常也要回一句
         report_error(PLUGIN, 'LGTBot自动部署', e, context={'game': name, 'group_id': event.group_id})
         # 异常原文只进日志: 里面可能有服务器路径与文件名
-        await flow._send(event, '❌ 打包下载出现异常, 详情见日志')
+        await notify.send(event, '❌ 打包下载出现异常, 详情见日志')
     finally:
         _busy = False

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""审核未通过 / 编译失败的静态 HTML 报告页。
+"""审核未通过 / 编译测试未通过的静态 HTML 报告页。
 
 群消息里放不下的明细 (每条 finding 的完整说明、编译器日志尾部) 原本只进后台留档,
 而上传者进不了后台 —— 于是每次失败都要管理员转述一遍。这里把这些明细渲染成一个
@@ -28,7 +28,7 @@ import time
 
 from core.base.logger import PLUGIN, get_logger
 
-from . import deploy, review, store
+from . import review, store
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
 
@@ -205,60 +205,23 @@ def _findings_table(findings) -> str:
     return _sec(f'违规明细 ({len(findings)} 处)', f'<table>{head}{"".join(rows)}</table>')
 
 
-# ==================== 编译失败 ====================
+# ==================== 编译测试未通过 ====================
 
-def build_compile(record: dict, result: dict, game: str) -> str:
-    from . import compile as compilemod          # 延迟导入: compile 不依赖本模块
-
-    st = result.get('status')
-    timeout = st == 'timeout'
-    rows = [('游戏目录', game),
-            ('编译模式', '新游戏完整编译' if result.get('new') else '增量编译'),
-            ('状态', compilemod.STATUS_LABELS.get(st, st)),
-            ('HTTP', result.get('http_status') or '-')]
-    if result.get('returncode') is not None:
-        rows.append(('退出码', result['returncode']))
-    if result.get('elapsed_sec') is not None:
-        rows.append(('用时', f'{result["elapsed_sec"]}s'))
-    term = result.get('terminate')
-    if term:
-        rows.append(('取消请求', ('成功' if term.get('ok') else '失败')
-                     + f' ({term.get("message", "")})'))
-    # 只用固定文案: 回滚的报错原文带服务器路径, 这页在公网上
-    rows.append(('服务器上的代码', deploy.describe_rollback(record)))
-    rows += _meta_rows(record)
-
-    # error 与 log_tail 都可能带出编译机的 IP:端口 —— 这页在公网上, 先遮蔽
+def build_compile(record: dict, result: dict) -> str:
+    """``result`` 是 sandbox.build 的返回。"""
+    game, outside = store.game_of(record), result['status'] == 'outside'
+    rows = [('游戏目录', game), ('退出码', result['returncode']), ('用时', f'{result["elapsed_sec"]}s'), *_meta_rows(record)]
     body = _sec('编译信息', _kv(rows))
-    body += _sec('失败原因', _pre(review.mask_addr(result.get('error'))))
-    body += _sec('编译日志 (尾部)', _pre(review.mask_addr(result.get('log_tail'))))
-    # 出路按失败性质分岔, 别把两条路一起摆出来 (判据见 compile.is_transient)
-    if compilemod.is_transient(result):
-        kept = ('新代码已<b>暂存</b>在服务器上，'
-                if (record.get('rollback') or {}).get('pending') else '也已经在服务器上，')
+    if outside:
+        # 读到的是哪个文件、日志里印了什么都不能写: 这页在公网上
         body += _sec('接下来怎么办', _tip(
-            '这属于<b>临时问题</b>（编译进程被占用、编译服务未就绪等），源码本身没问题；'
-            f'{kept}<b>无需重传</b> —— 在群里发 <code>/compile {_esc(game)}</code> '
-            '重试即可。'))
-    elif st == 'invalid':
-        body += _sec('接下来怎么办', _tip(
-            '编译接口只接受纯英文目录名（字母 / 数字 / 下划线 / 连字符，首字符为字母或下划线）。'
-            '重新编译一样过不去，请改用合规的目录名后重新 <code>/upload</code> 上传。'))
-    elif st == 'misconfig':
-        body += _sec('接下来怎么办', _tip(
-            '这不是代码问题，也不是重试能解决的 —— <b>编译接口的地址配错了</b>。'
-            '请管理员到后台「LGTBot 自动部署」页的「编译接口」里，把地址改成完整 URL'
-            '（如 <code>http://127.0.0.1:5200</code>），或直接留空以自动指向本机框架端口；'
-            '改完再重新编译即可，源码不用动。'))
+            '代码在编译时读取了游戏和引擎以外的文件，这是不允许的。请检查 <code>#include</code>（包括用宏拼出来的）'
+            '和 <code>BOOST_USER_CONFIG</code> 这类宏，只引用游戏自己的和引擎里的文件，再重新 <code>/upload</code> 上传。'))
     else:
-        body += _sec('接下来怎么办', _tip(
-            '编译器报错，<b>代码本身无法编译</b>。请按上面的编译日志修改源码，'
-            '再重新 <code>/upload</code> 上传。'))
-    return _render(
-        title='编译超时' if timeout else '编译失败',
-        badge='自动编译', cls='warn' if timeout else '',
-        sub=f'{game} · {compilemod.STATUS_LABELS.get(st, st or "")}',
-        rid=record.get('id', ''), body=body)
+        body += _sec('编译日志', _pre(review.mask_addr(result['log_tail'])))
+        body += _sec('接下来怎么办', _tip('请按上面的编译日志修改源码，再重新 <code>/upload</code> 上传。'))
+    return _render(title='编译测试未通过', badge='编译测试', cls='', rid=record.get('id', ''), body=body,
+                   sub=f'{game} · ' + ('读取了外部文件' if outside else '编译失败'))
 
 
 # ==================== 落盘与链接 ====================
@@ -289,9 +252,9 @@ def existing_link(cfg: dict, record: dict, text: str = LINK_TEXT) -> str:
     return f'[{text}]({base.rstrip("/")}/{name})'
 
 
-def generate(cfg: dict, record: dict, kind: str, result: dict | None = None,
-             game: str = '') -> str:
-    """生成报告页, 登记 ``record['report_file'] / ['report_url']``, 返回 markdown 链接。
+def generate(cfg: dict, record: dict, kind: str, result: dict) -> str:
+    """生成报告页 (``kind``: review 审核未通过 / compile 编译测试未通过), 登记 ``record['report_file'] /
+    ['report_url']``, 返回 markdown 链接。
 
     没配 ``report_base_url`` 就整套跳过 —— 没有外部访问地址时, 报告文件只是白占磁盘。
     生成失败一律返回空串: 报告是锦上添花, 不能因为它让失败结论发不出去。
@@ -300,8 +263,7 @@ def generate(cfg: dict, record: dict, kind: str, result: dict | None = None,
     if not base:
         return ''
     try:
-        page = (build_review(record, result or {}) if kind == 'review'
-                else build_compile(record, result or {}, game))
+        page = (build_review if kind == 'review' else build_compile)(record, result)
         name = _filename(str(record.get('id') or ''))
         store.init()
         path = os.path.join(store.REPORTS_DIR, name)

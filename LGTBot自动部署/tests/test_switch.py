@@ -12,7 +12,7 @@ import os
 
 import _env
 
-store, config, flow, download, announce = _env.boot('store', 'config', 'flow', 'download', 'announce')
+store, config, flow, download, announce, tasks = _env.boot('store', 'config', 'flow', 'download', 'announce', 'tasks')
 ck = _env.Checker()
 store.init()
 
@@ -42,13 +42,10 @@ def say(entry, argline='', group='g1', enabled=False, allowed=('g1',), **kw):
     """按给定开关与白名单发一条指令, 返回 (bot 回的话, 有没有起后台任务)。"""
     config.update({'upload_dir': GAMES, 'enabled': enabled, 'allowed_groups': list(allowed),
                    'at_all_enabled': True, 'at_all_group': 'G' * 32})
-    ev, spawned, real = Ev(group), [], flow._spawn
-    flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
-    try:
+    ev = Ev(group)
+    with _env.no_tasks(tasks) as spawned:
         asyncio.run(entry(ev, argline, **kw))
-    finally:
-        flow._spawn = real
-        flow._busy = download._busy = False
+    download._busy = False
     return ev.sent, bool(spawned)
 
 
@@ -74,8 +71,7 @@ for group in ('g1', 'g2'):
     said, ran = say(flow.handle, group=group, force=True)
     ck(f'force, 插件关着 ({group}) → 告诉主人去后台启用',
        said == ['❌ 插件已在后台面板关闭, 请先启用'] and not ran, said)
-for entry, argline, name in ((flow.handle_recompile, 'demo', '/compile'), (download.handle, 'demo', '/download'),
-                             (announce.handle, '', '/ann')):
+for entry, argline, name in ((download.handle, 'demo', '/download'), (announce.handle, '', '/ann')):
     ck(f'{name}, 插件关着 → 静默', say(entry, argline) == ([], False))
     said, ran = say(entry, argline, enabled=True)
     ck('  开着时有反应 (上一条不是因为别的原因才没回)', said or ran, said)

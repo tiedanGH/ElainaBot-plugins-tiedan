@@ -16,7 +16,7 @@ import zipfile
 
 import _env
 
-archive, flow, deploy, config, store = _env.boot('archive', 'flow', 'deploy', 'config', 'store')
+archive, flow, deploy, config, store, tasks = _env.boot('archive', 'flow', 'deploy', 'config', 'store', 'tasks')
 ck = _env.Checker()
 store.init()
 LIMITS = {'max_files': 2000, 'max_uncompressed': 200 * 1048576, 'text_budget': 150000}
@@ -95,7 +95,7 @@ i_s = src.find('except archive.ScriptMemberError')
 i_a = src.find('except archive.ArchiveError')
 ck('flow 里子类 except 排在父类之前', 0 < i_s < i_a, (i_s, i_a))
 ck('走独立 stage=script', "record.update(stage='script'" in src)
-ck('不 @ 开发者', 'notify=False' in src[i_s:i_a], src[i_s:i_a][:200])
+ck('不 @ 开发者', 'notify_dev=False' in src[i_s:i_a], src[i_s:i_a][:200])
 
 print('\n[5] 单文件: 拦在下载之前')
 CFG = {'enabled': True, 'allowed_groups': ['g'], 'upload_dir': GAMES,
@@ -111,20 +111,16 @@ def handle(filename, argline='demo', force=False):
         return {'id': 'm'}
 
     ev.reply, ev.send_to_group = send, send
-    spawned = []
-    saved = (flow.config.all_config, flow.quoted.extract_file_ref, flow._spawn,
-             flow.store.perm_get)
+    saved = flow.config.all_config, flow.quoted.extract_file_ref, flow.store.perm_get
     flow.config.all_config = lambda refresh=False: CFG
     flow.quoted.extract_file_ref = lambda e, allow_any=False: {
         'url': 'u', 'filename': filename, 'source': 'attachment'}
-    flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
     flow.store.perm_get = lambda g: {'user_id': 'U1', 'username': 'x'}
     try:
-        ok = asyncio.run(flow.handle(ev, argline, force))
+        with _env.no_tasks(tasks) as spawned:
+            ok = asyncio.run(flow.handle(ev, argline, force))
     finally:
-        (flow.config.all_config, flow.quoted.extract_file_ref, flow._spawn,
-         flow.store.perm_get) = saved
-        flow._busy = False
+        flow.config.all_config, flow.quoted.extract_file_ref, flow.store.perm_get = saved
     return ok, (ev.sent[-1] if ev.sent else ''), spawned
 
 
@@ -161,7 +157,7 @@ async def fake_download(url, max_bytes, timeout):
 
 flow.quoted.download = fake_download
 asyncio.run(flow._run(Ev(), config.all_config(), {'filename': 'angry.zip', 'url': 'u'},
-                      config.upload_target(), '', False, True))
+                      config.upload_target(), '', False))
 rec = store.list_records(1)[0]
 ck('记录 stage=script', rec['stage'] == 'script' and 'generate_assets.py' in rec['error'], rec)
 ck('群里说清楚是 .py, 并给出处理办法', any('压缩包含 .py 文件' in m and '删掉这些 .py' in m
@@ -181,14 +177,12 @@ ck('reload_triggers 与框架同一条规则 (_ 开头的不算)', deploy.reload
    deploy.reload_triggers(old))
 stg = tempfile.mkdtemp(dir=_env.SANDBOX)
 open(os.path.join(stg, 'mygame.cc'), 'w').close()
-res = deploy.deploy_archive(stg, '', 'old', TARGET, config.all_config())
-ck('拒绝替换; 文件名只在明细里, 群里的说法不带', not res['ok'] and 'tools/gen.py' in res['detail']
-   and 'tools/gen.py' not in res['error'], res)
+undo, err = deploy.prepare(stg, 'old', True, TARGET)
+ck('拒绝替换, 说清是哪个文件 (只在面板显示)', not undo and 'tools/gen.py' in err, err)
 ck('  旧目录原样、没挪进 backups', os.path.isfile(os.path.join(old, 'tools', 'gen.py'))
    and not [n for n in os.listdir(store.BACKUPS_DIR) if n.startswith('old.')])
-ck('  新内容还在暂存目录里, 没动', os.listdir(stg) == ['mygame.cc'])
 os.remove(os.path.join(old, 'tools', 'gen.py'))
-res = deploy.deploy_archive(stg, '', 'old', TARGET, config.all_config())
-ck('只剩 __init__.py (不触发重载) → 照常替换', res['ok'], res)
+undo, err = deploy.prepare(stg, 'old', True, TARGET)
+ck('只剩 __init__.py (不触发重载) → 照常替换', undo and not err, err)
 
 ck.done()

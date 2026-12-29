@@ -26,8 +26,8 @@ from datetime import date, datetime, timedelta
 
 import _env
 
-store, config, flow, announce, templates, webapi, compilemod = _env.boot(
-    'store', 'config', 'flow', 'announce', 'templates', 'webapi', 'compile')
+store, config, flow, announce, templates, webapi, notify, tasks = _env.boot(
+    'store', 'config', 'flow', 'announce', 'templates', 'webapi', 'notify', 'tasks')
 ck = _env.Checker()
 store.init()
 
@@ -131,8 +131,9 @@ class Sender:
 
 
 SENDER = Sender()
-announce._sender = lambda appid: SENDER if appid == 'app1' else None
-flow._spawn = TASKS.append
+notify._sender = lambda appid: SENDER if appid == 'app1' else None
+notify._CONNECT_WAIT = 0
+tasks.spawn = TASKS.append
 
 
 def fresh_lgt():
@@ -190,7 +191,7 @@ def game(name, title='示例棋', desc='在棋盘上轮流落子，先连通两�
 
 
 def rec(name, **kw):
-    store.add_record({'id': f'r{len(store.list_records(1000))}', 'stage': 'deployed', 'folder': '',
+    store.save_record({'id': f'r{len(store.list_records(1000))}', 'stage': 'deployed', 'folder': '',
                       'deploy_name': name, 'mode': 'archive', 'verdict': 'pass', 'filename': f'{name}.zip',
                       'time': f'{Clock.cur:%Y-%m-%d %H:%M:%S}', 'compile': {'ok': True}, **kw})
 
@@ -417,7 +418,7 @@ for g in ('l_free', 'l_free2', 'l_book', 'l_used', 'l_off', 'l_wait', 'l_skip', 
 rec('l_skip', verdict='skip')
 os.remove(os.path.join(GAMES, 'l_gone', 'mygame.cc'))
 os.rmdir(os.path.join(GAMES, 'l_gone'))
-setattr(sys, announce._BOOT_ATTR, ts('2026-12-24 08:00'))
+setattr(sys, tasks._BOOT_ATTR, ts('2026-12-24 08:00'))
 say('l_book 1 20:00', Ev('u7'))
 store.at_all_set('l_used', state='used', send_at=ts('2026-12-01 20:00'), target=GID)
 store.at_all_set('l_off', state='used')
@@ -612,26 +613,14 @@ ck('发 /announce 时发现被取消 → 说明并重新给预览, 不再另外�
    and '1. 游戏推荐' in out and not TOLD, (out, TOLD))
 
 print('\n[8] 新游戏: 等 LGTBot 重启')
-BOOT = announce._BOOT_ATTR
+BOOT = tasks._BOOT_ATTR
 fresh_lgt()
 setattr(sys, BOOT, ts('2026-12-24 08:00'))
-order = []
-
-
-async def fake_restart(cfg, reason, auto=True):
-    order.append(('restart', bool(store.at_all_get('newbie').get('new_since'))))
-    return {'status': 'success', 'ok': True}
-
-
-compilemod.request_planned_restart = fake_restart
 real_store_time = store.time
 store.time = types.SimpleNamespace(time=lambda: Clock.cur.timestamp(), strftime=real_time.strftime)
+tasks.time = types.SimpleNamespace(time=lambda: Clock.cur.timestamp())
 game('newbie')
-record = {'id': 'rn', 'is_new': True, 'verdict': 'pass', 'user_id': 'u1', 'deploy_name': 'newbie', 'target': 'lgtbot',
-          'filename': 'newbie.zip', 'mode': 'archive', 'stage': 'deployed'}
-asyncio.run(flow._report_compile(Ev(), config.all_config(), dict(record),
-                                 {'status': 'success', 'ok': True, 'new': True}, 'newbie'))
-ck('编译成功就记下, 而且先记账后请求重启', order == [('restart', True)], (order, store.at_all_get('newbie')))
+store.at_all_wait_restart('newbie')         # 上线时由 pending 调用, 先记账后请求重启见 test_pending
 out = say('newbie 1 20:00')
 ck('重启前约 → 不行', '要等 LGTBot 重启' in out and not lgt.pending, out)
 setattr(sys, BOOT, ts('2026-12-24 08:00'))
@@ -639,6 +628,7 @@ announce.start()
 ck('只是插件热重载 (进程没换) → 还是不行', '要等 LGTBot 重启' in say('newbie') and getattr(sys, BOOT) == ts('2026-12-24 08:00'))
 delattr(sys, BOOT)
 at('2026-12-24 16:00')
+tasks.booted_at()                           # 加载插件时就会记
 announce.start()
 ck('换了进程 → 重新记启动时刻, 能约了', getattr(sys, BOOT) == ts('2026-12-24 16:00') and '已预约' in say('newbie 1 20:00'))
 ck('  重启后不往群里发提醒', not TOLD and len(TASKS) == 1, (TOLD, TASKS))
@@ -661,6 +651,14 @@ for name, records, ok, why in (
          '之后只过审了别的文件'),
         ('r_main', [{'verdict': 'skip'}, {'mode': 'file', 'folder': 'r_main', 'filename': 'mygame.cc'}], True,
          '之后单独过审了 mygame.cc'),
+        ('r_human', [{'verdict': 'skip', 'approved': 1}], True, '没做 AI 审核、但人工复审通过了 (2.0)'),
+        ('r_pack', [{'verdict': 'skip'}, {'mode': 'file', 'folder': 'r_pack', 'filename': 'rule.md', 'approved': 1,
+                                          'files': ['mygame.cc', 'rule.md']}], True, '之后几个单文件合在一起上线, 里面有 mygame.cc'),
+        ('r_rest', [{'verdict': 'skip'}, {'mode': 'file', 'folder': 'r_rest', 'filename': 'rule.md', 'approved': 1,
+                                          'files': ['a.h', 'rule.md']}], False, '  里面没有 mygame.cc'),
+        ('r_whole', [{'verdict': 'skip'}, {'mode': 'file', 'folder': 'r_whole', 'filename': 'rule.md', 'approved': 1,
+                                           'whole': True, 'files': []}], True, '之后单文件并进整包一起上线'),
+        ('r_wait', [{'verdict': 'skip'}, {'stage': 'staged'}], False, '新的一份还在等复审'),
         ('r_back', [{}, {'verdict': 'skip', 'compile': {'ok': False}, 'rollback': {'ok': True}}], True,
          '关审核传的那次没编过、已经撤下')):
     game(name, title=P + name)

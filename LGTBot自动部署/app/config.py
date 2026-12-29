@@ -33,14 +33,13 @@ DEFAULTS = {
     'required_files': ['achievements.h', 'icon.png', 'mygame.cc',
                        'option.cmake', 'options.h', 'rule.md', 'unittest.cc'],
     # ---- 部署 ----
-    'keep_replaced_backup': True,  # 编译成功后仍保留被替换的旧版本 (编译出结论前总会临时留着, 供回滚)
+    'keep_replaced_backup': True,  # 上线后仍保留换下来的旧版本 (编译出结论前总会临时留着, 供回滚)
     'keep_archive': True,        # 是否把原压缩包留档到 data/archives
-    # ---- 审核 (仅文字: 图片/字体等二进制资源不送审) ----
-    'review_enabled': True,      # 关闭后不做内容审核, 直接部署 (仅用于上游故障应急)
+    # ---- 初审 (仅文字: 图片/字体等二进制资源不送审) ----
+    'review_enabled': True,      # 关闭后不做初审, 只靠沙箱编译与人工复审 (仅用于上游故障应急)
     'review_prompt': '',         # 追加到内置审核标准之后的自定义要求
     'echo_review': True,         # 关闭后整条「用户输入回显」不入提示词, 也不接受 echo 分类
-    # ---- 编译 (对接 LGTBot_ElainaBot 的编译 API) ----
-    'compile_enabled': True,     # 部署成功后自动请求编译
+    # ---- 正式编译 (对接 LGTBot_ElainaBot 的编译 API) ----
     'compile_url': '',           # 编译 API 地址, 留空 = 自动指向本机框架端口
     'compile_key': '',           # 编译 API token (LGTBot 面板「引擎编译」页复制)
     'compile_timeout': 180,      # 等待编译响应的秒数, 超时自动发送取消请求
@@ -48,7 +47,7 @@ DEFAULTS = {
     'at_all_enabled': False,
     'at_all_group': '',          # 发送群 openid (只有一个)
     'at_all_gap_days': 1,        # 最少隔几天发一次, 1 = 每天都能发 (QQ 本身每群每天限 1 次)
-    # ---- 失败报告页 (审核未通过 / 编译失败渲染成静态 HTML 落到 data/reports) ----
+    # ---- 失败报告页 (初审未通过 / 编译测试未通过渲染成静态 HTML 落到 data/reports) ----
     'report_base_url': '',       # 反代到 data/reports 的外部地址前缀, 留空 = 不生成报告
     # ---- 模型选择 (取自中央 AI LLM 模块, 本插件不存地址与密钥) ----
     'provider_id': '',           # 留空 = 按中央的接口优先级自动选
@@ -71,19 +70,18 @@ _COMMENTS = {
     'notify_users': '每次执行完成后在群内 @ 的部署人员 openid (force 强制上传不通知)',
     'upload_dir': 'lgtbot 上传目录 (服务器绝对路径), /upload 的唯一落地位置',
     'required_files': '压缩包必须包含的文件清单 (按文件名匹配, 任意层级), 缺一即拒绝 (force 同样检查); 空列表 = 不检查',
-    'keep_replaced_backup': '编译成功后是否继续保留被替换的旧目录/旧文件 (data/backups); 关闭也会先临时留着, 编译失败时用它回滚, 成功后才删',
+    'keep_replaced_backup': '上线后是否继续保留换下来的旧目录/旧文件 (data/backups); 关闭也会先临时留着, 编译失败时用它回滚, 成功后才删',
     'keep_archive': '是否把原压缩包留档到 data/archives',
-    'review_enabled': '是否启用内容审核 (关闭后直接部署)',
+    'review_enabled': '是否启用初审 (关闭后只靠沙箱编译与人工复审)',
     'review_prompt': '追加到内置审核标准之后的自定义要求',
     'echo_review': '是否审查「用户输入回显」(代码把玩家输入拼进发送内容); 关闭后该标准完全不参与审核, 适用于小模型在这条上反复误判时',
-    'compile_enabled': '部署成功后是否自动请求 LGTBot 编译 API',
     'compile_url': '编译 API 地址, 留空 = 自动指向本机框架端口',
     'compile_key': '编译 API token (LGTBot 面板「引擎编译」页复制)',
     'compile_timeout': '等待编译响应的秒数, 超时自动取消编译',
     'at_all_enabled': '是否开放 /announce (每个游戏一次 @全体 宣传)',
     'at_all_group': '@全体 发到哪个群 (群 openid, 只能填一个); 机器人须是该群管理员, 且该群开了主动消息',
     'at_all_gap_days': '@全体 最少隔几天发一次, 1 = 每天都能发',
-    'report_base_url': '审核未通过/编译失败报告页的外部地址前缀 (由站点反代到本插件 data/reports 目录), 如 https://example.com/lgtbot-report/; 留空 = 不生成报告页',
+    'report_base_url': '初审未通过/编译测试未通过报告页的外部地址前缀 (由站点反代到本插件 data/reports 目录), 如 https://example.com/lgtbot-report/; 留空 = 不生成报告页',
     'provider_id': '审核使用的接口 id (来自中央 AI LLM 模块), 留空 = 中央自动选择',
     'model': '审核使用的模型 (来自中央 AI LLM 模块), 留空 = 中央自动选择',
     'temperature': '采样温度',
@@ -100,7 +98,7 @@ _cache: dict | None = None
 _INT_FIELDS = ('max_archive_mb', 'max_uncompressed_mb', 'max_files',
                'text_budget', 'download_timeout', 'compile_timeout', 'at_all_gap_days')
 _BOOL_FIELDS = ('enabled', 'keep_replaced_backup', 'keep_archive', 'review_enabled',
-                'echo_review', 'compile_enabled', 'at_all_enabled')
+                'echo_review', 'at_all_enabled')
 _LIST_FIELDS = ('allowed_groups', 'notify_users', 'required_files')
 # 密钥语义字段: 面板提交空串 = 不修改, null = 清除
 _SECRET_FIELDS = ('compile_key',)

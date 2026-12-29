@@ -9,8 +9,8 @@
 命中按审核不通过处理 (分类 build, 见 flow._pipeline), 位置进群、说明进报告页。关了内容审核也照查;
 只有 force 不查: 主人自己看过, 也给真有需要的游戏留一条路。
 
-只看文字, 不真的预处理, 不能代替把编译放进隔离环境。文件大小不设限, 所以扫描都写成线性的, 别让
-一个造出来的大文件把事件循环卡住。
+只看文字, 不真的预处理, 拿宏拼出来的路径看不出来, 那种由沙箱编译兜底 (sandbox.py)。文件大小不设限,
+所以扫描都写成线性的, 别让一个造出来的大文件把事件循环卡住。
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import bisect
 import os
 import posixpath
 import re
+
+from .deploy import listing
 
 OPTION_FILE = 'option.cmake'
 MAX_HITS = 20
@@ -55,31 +57,19 @@ _CMAKE_RE = re.compile(
 
 def scan_dir(root: str, game: str, games_dir: str) -> list:
     """压缩包: ``root`` 是解压出来的游戏目录 (整个换掉旧的, 所以只看包里有什么)。"""
-    files = _listing(root)
+    files = listing(root)
     return _scan(files, [p for p in files if _is_code(p)], OPTION_FILE in files, game, games_dir)
 
 
-def scan_file(data: bytes, name: str, game: str, games_dir: str) -> list:
-    """单文件: 只查这一个, 不翻目录里的旧账。不是源码的 (.txt 之类) 被现有代码引用了才会编译到。"""
-    files = _listing(os.path.join(games_dir, game))
+def scan_file(data: bytes, name: str, files: dict, game: str, games_dir: str) -> list:
+    """单文件: 只查这一个, 不翻旧账。``files`` 是它要放进去的那个目录里现有的 {相对路径: 绝对路径}。
+    不是源码的 (.txt 之类) 被现有代码引用了才会编译到。"""
     compiled = _is_code(name) or any(name.lower() in _Code(_bytes(files[p])).named for p in files if _is_code(p))
-    files[name] = data
-    return _scan(files, [name] if compiled else [], name == OPTION_FILE, game, games_dir)
+    return _scan({**files, name: data}, [name] if compiled else [], name == OPTION_FILE, game, games_dir)
 
 
 def _is_code(path: str) -> bool:
     return path.lower().endswith(_CODE_EXTS)
-
-
-def _listing(root: str) -> dict:
-    """{相对路径: 绝对路径}, 按名字排好。"""
-    out = {}
-    for d, dirs, names in os.walk(root):
-        dirs.sort()
-        for n in sorted(names):
-            full = os.path.join(d, n)
-            out[os.path.relpath(full, root).replace(os.sep, '/')] = full
-    return out
 
 
 def _bytes(src) -> bytes:
@@ -123,8 +113,9 @@ def _scan(files: dict, todo: list, option: bool, game: str, games_dir: str) -> l
 def _allowed(name: str, base: str, path: str, files: dict, game: str, games_dir: str) -> bool:
     """引用的是不是游戏自己的或引擎里的文件。文件不存在由编译器去报, 这里只管有没有指到外面。"""
     engine, parts = os.path.dirname(os.path.normpath(games_dir)), name.split('/')
-    # 绝对路径, 或 .git 这类隐藏的
-    outside = name.startswith('/') or any(p.startswith('.') and p.strip('.') for p in parts)
+    # 绝对路径, .git 这类隐藏的, 或别的游戏的 (沙箱里没有, 那个游戏一改这边就编不过)
+    outside = (name.startswith('/') or any(p.startswith('.') and p.strip('.') for p in parts)
+               or parts[0] == 'games' and parts[1:2] != [game])
     if base == 'string':
         # 普通宏里的字符串, 多数与文件无关 ("/pics/"、".png"): 真指到外面某个文件的才算
         return parts.count('..') < 2 and not (outside and os.path.isfile(os.path.join(engine, name)))
@@ -142,7 +133,7 @@ def _allowed(name: str, base: str, path: str, files: dict, game: str, games_dir:
     # 必须真有这个文件: 就近找不到, 编译器会接着到系统目录里按同样的 ../ 去找
     if full.startswith(own):
         return full[len(own):] in files
-    return not full.startswith('..') and os.path.isfile(os.path.join(engine, *full.split('/')))
+    return not full.startswith(('..', 'games/')) and os.path.isfile(os.path.join(engine, *full.split('/')))
 
 
 # ==================== 源码 ====================

@@ -24,7 +24,7 @@ from datetime import date, timedelta
 
 import _env
 
-store, config, flow, quoted = _env.boot('store', 'config', 'flow', 'quoted')
+store, config, flow, quoted, tasks = _env.boot('store', 'config', 'flow', 'quoted', 'tasks')
 ck = _env.Checker()
 store.init()
 
@@ -241,13 +241,9 @@ print('\n[6] /upload 入口')
 
 def handle(ev, argline='', force=False):
     """返回 (群消息, 有没有起后台任务)。"""
-    saved, spawned = flow._spawn, []
-    flow._spawn = lambda coro: (coro.close(), spawned.append(1))[1]
-    try:
+    with _env.no_tasks(tasks) as spawned:
         asyncio.run(flow.handle(ev, argline, force))
-        busy = flow._busy
-    finally:
-        flow._spawn, flow._busy = saved, False
+        busy = tasks.uploading
     ck_busy.append(busy == bool(spawned))
     return ev.sent, bool(spawned)
 

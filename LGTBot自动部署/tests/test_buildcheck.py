@@ -5,31 +5,17 @@
 option.cmake 里的命令在配置阶段直接执行。[2] 里列的写法都用真的 g++ 11.4 试过, 确实读得到外面
 的文件; [1] 是引擎自带的游戏里真有的写法, 一个都不许误伤。
 """
-import asyncio
 import io
 import os
-import shutil
 import tempfile
-import zipfile
 
 import _env
 
-bc, flow, review, config, store, compilemod = _env.boot(
-    'buildcheck', 'flow', 'review', 'config', 'store', 'compile')
+rig = _env.Rig(report_base_url='https://example.com/r/')
+store, config, write = rig.store, rig.config, _env.write
+bc, deploy = _env.boot('buildcheck', 'deploy')
 ck = _env.Checker()
-store.init()
-
-ENGINE = os.path.join(_env.SANDBOX, 'lgtbot')
-GAMES = os.path.join(ENGINE, 'games')
-
-
-def write(root, files):
-    for rel, text in files.items():
-        full = os.path.join(root, *rel.split('/'))
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, 'wb') as f:
-            f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
-
+ENGINE, GAMES = rig.engine, rig.games
 
 write(ENGINE, {'utility/extend_enum.h': '#include ENUM_FILE\n', 'utility/html.h': '', '.git/config': 'x',
                'games/CMakeLists.txt': '', 'games/other/x.h': ''})
@@ -52,7 +38,8 @@ print('\n[1] 正常写法一个都不拦')
 for name, text in {
     '自己的头文件与标准库': '#include "board.h"\n#include "./board.h"\n#include <vector>\n#include <bits/stdc++.h>\n',
     '引擎的头文件': '#include "game_framework/stage.h"\n#include "utility/html.h"\n',
-    '../ 指到引擎里真有的文件': '#include "../../utility/extend_enum.h"\n#include "../other/x.h"\n',
+    '../ 指到引擎里真有的文件': '#include "../../utility/extend_enum.h"\n',
+    '从引擎目录写起指回自己': '#include "games/g/board.h"\n',
     'ENUM_FILE 指回自己': '#define ENUM_FILE "../games/g/board.h"\n#include "../../utility/extend_enum.h"\n'
                           '#define ENUM_FILE "mygame.cc"\n',
     '普通宏里的路径与扩展名': '#define PICS "/pics/"\n#define EXT ".png"\n#define UP "../x.png"\n#define NONE ""\n',
@@ -74,6 +61,8 @@ for name, text, line in (
         ('退到引擎外面 (真有这个文件)', '#include "../../../secret.yaml"\n', 1),
         ('引擎里没有这个文件: 编译器会接着去系统目录找', '#include "../../etc/passwd"\n', 1),
         ('../ 夹在中间, 拿自己包里的文件当幌子', '#include "linux/../board.h"\n', 1),
+        ('别的游戏的文件 (沙箱里没有, 那边一改这边就编不过)', '#include "../other/x.h"\n', 1),
+        ('  从引擎目录写起', '#include "games/other/x.h"\n', 1),
         ('引擎的 .git', '#include "../../.git/config"\n', 1),
         ('不写 ../ 也找得到 .git', '#include ".git/config"\n', 1),
         ('#include 宏', '#define F "/etc/passwd"\n#include F\n', 2),
@@ -107,7 +96,7 @@ ck('子目录里往上退, 自己的包里却没有这个文件: 同样会去系
    scan({'a/b/c.h': '#include "../../etc/passwd"\n'}) == [('a/b/c.h', 1)])
 ck('  尖括号不在本文件旁边找', scan({'a/b/c.h': '#include <../../board.h>\n', 'board.h': ''}) == [('a/b/c.h', 1)])
 ck('说明里讲清楚怎么改', all(h['reason'] and h['category'] == 'build' and h['suspect'] is False for h in
-                            bc.scan_file(b'#include "/a"\n#include F\n#line 1 "x"\nasm("");', 'a.h', 'g', GAMES)))
+                            bc.scan_file(b'#include "/a"\n#include F\n#line 1 "x"\nasm("");', 'a.h', {}, 'g', GAMES)))
 many = code('#include "/etc/passwd"\n' * 500)
 ck('命中太多时只报前面这些', len(many) == bc.MAX_HITS, len(many))
 
@@ -124,7 +113,8 @@ ck('  互相引用不会转圈', scan({'mygame.cc': '#include "a.dat"\n', 'a.dat
 
 
 def single(name, text, game='old'):
-    return [(h['target'], h['line']) for h in bc.scan_file(text.encode('utf-8'), name, game, GAMES)]
+    files = deploy.listing(os.path.join(GAMES, game))
+    return [(h['target'], h['line']) for h in bc.scan_file(text.encode('utf-8'), name, files, game, GAMES)]
 
 
 write(GAMES, {'old/mygame.cc': BAD + '#include "table.txt"\n', 'old/board.h': '', 'old/option.cmake': 'message(x)\n'})
@@ -167,68 +157,22 @@ if os.path.normcase('A') == 'A':                      # Windows 上两个名字�
 ck('单文件传 option.cmake 也查', single('option.cmake', 'include(x)\n') == [('option.cmake', 1)])
 
 print('\n[5] 走完整的上传流程')
-config.update({'upload_dir': GAMES, 'enabled': True, 'allowed_groups': ['g1'], 'required_files': [],
-               'keep_archive': False, 'review_enabled': True, 'compile_enabled': True, 'notify_users': ['DEV'],
-               'report_base_url': 'https://example.com/r/'})
-SENT, ASKED, BUILT = [], [], []
-
-
-class Ev:
-    group_id, user_id, username = 'g1', 'U1', '上传者'
-
-    async def reply(self, text):
-        SENT.append(text)
-        return True
-
-    async def send_to_group(self, gid, text):
-        SENT.append(text)
-
-
-async def fake_review(pkg, meta, cfg):
-    ASKED.append(meta['filename'])
-    return {'verdict': 'pass', 'categories': [], 'manual': False, 'model': 'fake', 'error': '', 'http_status': 200,
-            'raw': '{}', 'elapsed': 0.1, 'criteria': [], 'findings': [], 'game_name': '', 'game_desc': ''}
-
-
-async def fake_compile(game, cfg, is_new=False):
-    BUILT.append(game)
-    return {'status': 'success', 'ok': True, 'http_status': 200, 'new': is_new}
-
-
-async def fake_restart(cfg, reason, auto=True):
-    return {'status': 'success', 'ok': True, 'enabled': True, 'auto': True, 'active_matches': 0}
-
-
-review.review = fake_review
-compilemod.request_compile, compilemod.request_planned_restart = fake_compile, fake_restart
-
-
-def upload(files, name='evil.zip', folder='', force=False, is_new=True):
-    """跑一次真的 _run, 返回 (记录, 这次发的消息)。"""
-    if isinstance(files, dict):
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, 'w') as zf:
-            for rel, text in files.items():
-                zf.writestr(rel, text)
-        files = buf.getvalue()
-
-    async def download(url, max_bytes, timeout):
-        return files, ''
-
-    flow.quoted.download = download
-    start = len(SENT)
-    asyncio.run(flow._run(Ev(), config.all_config(), {'filename': name, 'url': 'u'}, config.upload_target(),
-                          folder, force, is_new))
-    return store.list_records(1)[0], SENT[start:]
-
-
 EVIL = {'evil/mygame.cc': 'const GameProperties k_properties { .name_ = "坏游戏", };\n',
         'evil/想看的.h': '\n#include "/etc/passwd"\n', 'evil/option.cmake': 'execute_process(COMMAND id)\n'}
-rec, sent = upload(EVIL)
+
+
+def asked():
+    """这之后送审、沙箱编译了几次。"""
+    n = rig.log.count('review'), rig.log.count('test')
+    rig.log.clear()
+    return n
+
+
+rec, sent = rig.upload('evil.zip', EVIL)
 last = sent[-1]
 ck('按审核不通过处理', rec['stage'] == 'review' and rec['verdict'] == 'reject' and rec['categories'] == ['build']
    and not rec['manual'], rec)
-ck('  没送审、没编译、没落地', not ASKED and not BUILT and not os.path.exists(os.path.join(GAMES, 'evil')))
+ck('  没送审、没编译', asked() == (0, 0))
 ck('  群里点明是哪一类、在哪', '❌ 审核未通过' in last and '未通过分类: 危险的编译写法' in last
    and 'option.cmake:1' in last and '其他文件:2' in last, last)
 ck('  不带上传者起的文件名、路径与游戏名', not any(w in m for m in sent for w in ('evil', '想看的', 'passwd', '坏游戏')), sent)
@@ -237,27 +181,29 @@ page = io.open(os.path.join(store.DATA_DIR, rec['report_file']), encoding='utf-8
 ck('报告页逐条说明', '想看的.h:2' in page and '只能引用游戏自己的和引擎里的文件' in page
    and 'add_dependencies' in page and '编译前检查' in page, page[-1500:])
 ck('留档写明没有送审', '未将内容送往审核模型' in store.get_review_text(rec['id']))
-rec, sent = upload(EVIL, name='evil.zip')
+rec, sent = rig.upload('evil.zip', EVIL)
 ck('原样重传 → 查重拒收 (已经有结论了)', rec['stage'] == 'duplicate' and '重复上传' in sent[-1], sent)
 
 config.update({'review_enabled': False})
-rec, _ = upload({**EVIL, 'evil/a.h': ''})
-ck('关了内容审核也照查', rec['verdict'] == 'reject' and rec['categories'] == ['build'] and not BUILT, rec)
+rec, _ = rig.upload('evil.zip', {**EVIL, 'evil/a.h': ''})
+ck('关了内容审核也照查', rec['verdict'] == 'reject' and rec['categories'] == ['build'] and asked() == (0, 0), rec)
 config.update({'review_enabled': True, 'text_budget': 10})
-rec, _ = upload({**EVIL, 'evil/b.h': ''})
+rec, _ = rig.upload('evil.zip', {**EVIL, 'evil/b.h': ''})
 ck('文字超限的包也先查这个', rec['categories'] == ['build'], rec)
 config.update({'text_budget': 150000})
 
-rec, sent = upload(EVIL, force=True)
-ck('force 不查, 照常落地编译', rec['stage'] == 'deployed' and BUILT == ['evil'], rec)
-shutil.rmtree(os.path.join(GAMES, 'evil'))
-del BUILT[:]
-rec, _ = upload({'fine/mygame.cc': '#include "board.h"\n#include "../../utility/html.h"\n', 'fine/board.h': '',
-                 'fine/option.cmake': 'target_link_libraries(fine tinyexpr)\n'}, name='fine.zip')
-ck('正常的包照常送审、落地', ASKED == ['fine.zip'] and BUILT == ['fine'] and rec['stage'] == 'deployed', rec)
-rec, sent = upload(b'int a;\n#include "/etc/passwd"\n', name='board.h', folder='fine', is_new=False)
-ck('单文件更新也查, 原来的文件没动', rec['categories'] == ['build'] and 'lgtbot 下的指定文件夹' in sent[-1]
-   and os.path.getsize(os.path.join(GAMES, 'fine', 'board.h')) == 0, rec)
+rec, sent = rig.upload('evil.zip', EVIL, force=True)
+ck('force 不查, 照常上线', rec['stage'] == 'deployed' and rig.live('evil') and asked() == (0, 0), rec)
+rec, _ = rig.upload('fine.zip', {'fine/mygame.cc': '#include "board.h"\n#include "../../utility/html.h"\n', 'fine/board.h': '',
+                                 'fine/option.cmake': 'target_link_libraries(fine tinyexpr)\n'})
+ck('正常的包照常送审、测试编译', rec['stage'] == 'staged' and asked() == (1, 1), rec)
+rec2, sent = rig.upload('board.h', b'int a;\n#include "/etc/passwd"\n', folder='fine')
+ck('单文件更新也查, 等复审的那份没动', rec2['categories'] == ['build'] and 'lgtbot 下的指定文件夹' in sent[-1]
+   and rig.now(rec)['stage'] == 'staged' and _env.read(store.pending_dir(rec))['board.h'] == '', rec2)
+rec, _ = rig.upload('words.txt', b'1, 2\n', folder='fine')
+rec, _ = rig.upload('table.h', b'#include "words.txt"\n', folder='fine')
+rec, _ = rig.upload('words.txt', b'#include "/etc/passwd"\n', folder='fine')
+ck('  引用关系连同还在等复审的那份一起看', rec['categories'] == ['build'], rec)
 
 print('\n[6] 群友传过的真实包 (tests/fixtures) 一个都不误伤')
 for name in ('blokus', 'killer', 'coin_card_battle-1e92', 'coin_card_battle-dbad', 'coin_card_battle-fc1a',

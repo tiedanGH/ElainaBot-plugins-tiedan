@@ -103,28 +103,43 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
   <div class="hero">
     <div>
       <h1>LGTBot 自动部署</h1>
-      <div class="sub">群成员引用自己发的群文件执行 <code>/upload [文件夹名]</code>，自动内容审核（仅文字）后落地到 lgtbot 目录；结论与未通过分类回群，完整审核回复只留档在插件数据目录。</div>
+      <div class="sub">群成员引用自己发的群文件执行 <code>/upload [文件夹名]</code>，初审（AI，仅文字）和沙箱编译通过后进入暂存区，你在这里复审通过才上线。</div>
     </div>
     <div class="badge" id="state-badge">加载中…</div>
   </div>
 
   <div class="stats">
     <div class="stat"><div class="ic">总</div><div><div class="n" id="st-total">-</div><div class="l">审核记录</div></div></div>
-    <div class="stat"><div class="ic">过</div><div><div class="n" id="st-pass">-</div><div class="l" id="st-pass-label">已上传</div></div></div>
+    <div class="stat"><div class="ic">过</div><div><div class="n" id="st-pass">-</div><div class="l" id="st-pass-label">已上线</div></div></div>
     <div class="stat"><div class="ic">拒</div><div><div class="n" id="st-reject">-</div><div class="l">未通过</div></div></div>
     <div class="stat"><div class="ic">人</div><div><div class="n" id="st-manual">-</div><div class="l">需人工处理</div></div></div>
   </div>
 
   <div class="tabs">
-    <button class="tab on" data-tab="cfg" onclick="switchTab('cfg')">配置</button>
+    <button class="tab on" data-tab="pend" onclick="switchTab('pend')">暂存区<span id="pend-count"></span></button>
+    <button class="tab" data-tab="cfg" onclick="switchTab('cfg')">配置</button>
     <button class="tab" data-tab="perm" onclick="switchTab('perm')">权限管理</button>
     <button class="tab" data-tab="at" onclick="switchTab('at')">@全体</button>
     <button class="tab" data-tab="rec" onclick="switchTab('rec')">审核记录</button>
     <button class="tab" data-tab="file" onclick="switchTab('file')">数据文件</button>
   </div>
 
+  <!-- ==================== 暂存区 ==================== -->
+  <div id="tab-pend">
+    <div class="card" id="pend-list">
+      <h3>等待复审 <span class="hint">通过后逐个编译上线，编不过会恢复原状、退回这里；有新游戏时全部做完再请求一次重启</span>
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button class="btn btn-sm btn-accent" id="btn-approve" onclick="approvePend([...PICKED])" disabled>通过所选</button>
+          <button class="btn btn-sm" onclick="loadPend()">刷新</button>
+        </span>
+      </h3>
+      <div id="pend-restart"></div>
+      <div id="pend-table"></div>
+    </div>
+  </div>
+
   <!-- ==================== 配置 ==================== -->
-  <div id="tab-cfg">
+  <div id="tab-cfg" style="display:none">
     <div class="card">
       <h3>生效范围 <span class="hint">指令所有人可执行，但只在下列群生效；一行一个 openid</span></h3>
       <div class="grid2">
@@ -143,13 +158,13 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
       </div>
       <div class="grid2" style="margin-bottom:0">
         <label class="switch"><input type="checkbox" id="enabled"> 启用插件</label>
-        <label class="switch"><input type="checkbox" id="keep_replaced_backup"> 编译成功后保留旧版本到 data/backups</label>
+        <label class="switch"><input type="checkbox" id="keep_replaced_backup"> 上线后保留换下来的旧版本到 data/backups</label>
       </div>
       <div class="hint" style="margin-top:10px">
-        用法：<code>/upload</code> 引用压缩包 → 解压到上传目录下的同名文件夹；
-        <code>/upload &lt;文件夹名&gt;</code> 引用单文件 → 写入上传目录下已存在的这个文件夹；重名一律直接替换。
-        只能上传自己发的文件（主人的 <code>force</code> 不受限）。
-        编译没过会自动恢复原状（老游戏放回上一版本，新游戏整个目录移除）。
+        用法：<code>/upload</code> 引用压缩包 → 换掉上传目录下同名的整个文件夹；
+        <code>/upload &lt;文件夹名&gt;</code> 引用单文件 → 放进上传目录下已存在的这个文件夹，重名直接替换；都要在「暂存区」通过后才生效。
+        只能上传自己发的文件。主人的 <code>/upload f</code> 不受限，也不用复审，直接上线。
+        正式编译没过会自动恢复原状（老游戏放回上一版本，新游戏整个目录移除）。
       </div>
     </div>
 
@@ -172,7 +187,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
         接口地址、API Key、模型目录一律在<b>「AI LLM」面板</b>维护，本插件不保存密钥。
       </div>
       <div class="grid3" style="margin-top:14px">
-        <label class="switch"><input type="checkbox" id="review_enabled"> 启用内容审核（关闭后直接部署，仅供上游故障应急）</label>
+        <label class="switch"><input type="checkbox" id="review_enabled"> 启用初审（关闭后只靠沙箱编译和人工复审，仅供上游故障应急）</label>
         <label class="switch"><input type="checkbox" id="keep_archive"> 留档原压缩包到 data/archives</label>
         <label class="switch"><input type="checkbox" id="echo_review"> 审查「用户输入回显」</label>
       </div>
@@ -208,21 +223,17 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
         <div class="field" style="max-width:150px"><label>等待超时(秒)</label><input id="compile_timeout" type="number" min="30" max="590" step="10"></div>
         <button class="btn btn-line" id="btn-compile-test" onclick="testCompile()">测试接口</button>
       </div>
-      <div class="grid2" style="margin-top:14px">
-        <label class="switch"><input type="checkbox" id="compile_enabled"> 部署成功后自动请求编译</label>
-      </div>
-      <div class="hint" style="margin-top:10px">
-        送审之前先做<b>编译前检查</b>（不靠 AI，关掉内容审核也照查，<code>force</code> 不查）：代码只能引用游戏自己的和引擎里的文件，<code>option.cmake</code> 只能用来链接引擎自带的库，不合规的按审核不通过处理。<br>
-        审核通过并部署后按游戏名请求单目标编译（同步等待）：新游戏走完整编译，老游戏走增量编译。<br>
-        <b>新游戏</b>编译成功后自动请求 LGTBot 计划重启（维护模式 + 自动模式）：剩余对局清空后由 LGTBot 自行重启，本插件只发起请求、不跟踪重启是否发生。<br>
-        编译失败 / 超时 / 异常 @ 上传者复查；接口配置、token 这类服务器侧问题才 @ 开发者；编译与计划重启的结果、API 返回解析一并写入审核记录与留档。<br>
+      <div class="hint" style="margin-top:14px">
+        送审之前先做<b>编译前检查</b>（不靠 AI，关掉初审也照查，<code>/upload f</code> 不查）：代码只能引用游戏自己的和引擎里的文件，<code>option.cmake</code> 只能用来链接引擎自带的库，不合规的按审核不通过处理。<br>
+        初审通过后在<b>沙箱</b>里编一遍（借用上传目录上一级的引擎源码，编译目录单独一份，不碰正式环境的缓存），编不过的直接退给上传者。<br>
+        复审通过后用这个接口正式编译：新游戏走完整编译，老游戏走增量编译，一次只编一个。<b>新游戏</b>全部编完再请求一次 LGTBot 计划重启，剩余对局清空后由 LGTBot 自行重启，这里只发起请求、不跟踪重启是否发生。<br>
         「测试接口」走只读的 <code>/build/status</code>，只探测服务此刻可不可用，<b>不会触发任何编译</b>。
       </div>
       <div id="compile-test-result" class="result"></div>
     </div>
 
     <div class="card">
-      <h3>失败报告页 <span class="hint">审核未通过 / 编译失败时生成静态 HTML，群消息里附一条可点击的链接</span></h3>
+      <h3>失败报告页 <span class="hint">初审未通过 / 编译测试未通过时生成静态 HTML，群消息里附一条可点击的链接</span></h3>
       <div class="field">
         <label>报告外链前缀（留空 = 不生成报告页）</label>
         <input id="report_base_url" class="mono" placeholder="https://example.com/lgtbot-report/">
@@ -329,7 +340,7 @@ pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12p
       </h3>
       <div id="dir-stats" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"></div>
       <div id="file-table"></div>
-      <div class="hint" style="margin-top:10px">备份（backups/）与待重编暂存（pending/）按整个文件夹展示与删除，不展开内部文件。审核留档、压缩包、报告页和备份只留 90 天，每天自动清理。</div>
+      <div class="hint" style="margin-top:10px">备份（backups/）与暂存区的内容（pending/）按整个文件夹展示与删除，不展开内部文件；还在等复审的不能在这里删。审核留档、压缩包、报告页和备份只留 90 天，每天自动清理。</div>
     </div>
   </div>
 </div>
@@ -350,11 +361,11 @@ const TOKEN=new URLSearchParams(location.search).get('token')||'';
 const baseMatch=location.pathname.match(/^(.*)\/api\/web-pages\//);
 const API=(baseMatch?baseMatch[1]:'')+'/api/ext/lgtbotdeploy';
 
-const BOOLS=['enabled','keep_replaced_backup','review_enabled','echo_review','keep_archive','compile_enabled'];
+const BOOLS=['enabled','keep_replaced_backup','review_enabled','echo_review','keep_archive'];
 const NUMS=['temperature','max_archive_mb','max_uncompressed_mb','max_files','download_timeout','text_budget','compile_timeout'];
 const TEXTS=['upload_dir','review_prompt','compile_url','report_base_url'];
 const LISTS=['allowed_groups','notify_users','required_files'];
-const STAGE_LABEL={received:'已接收',download:'下载失败',extract:'解压失败',integrity:'包不完整',hidden:'含隐藏文件',script:'含 .py 文件',name:'名称不一致',review:'审核',deploy:'部署失败',deployed:'已上传',duplicate:'重复拒收',recompile:'重新编译',error:'异常',cancelled:'已取消'};
+const STAGE_LABEL={received:'已接收',download:'下载失败',extract:'解压失败',integrity:'包不完整',hidden:'含隐藏文件',script:'含 .py 文件',name:'名称不一致',review:'审核',testing:'编译测试中',test:'编译测试未过',staged:'等待复审',queued:'正在上线',denied:'复审未过',merged:'被取代',deploy:'部署失败',deployed:'已上线',duplicate:'重复拒收',recompile:'重新编译',error:'异常',cancelled:'已取消'};
 
 let CFG={},LABELS={},CRIT_LABELS={},RECORDS=[];
 
@@ -378,8 +389,9 @@ async function api(path,method='GET',body){
 }
 
 function switchTab(name){
-  ['cfg','perm','at','rec','file'].forEach(t=>{$('tab-'+t).style.display=t===name?'':'none'});
+  ['pend','cfg','perm','at','rec','file'].forEach(t=>{$('tab-'+t).style.display=t===name?'':'none'});
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
+  if(name==='pend')loadPend();
   if(name==='perm')loadPerms();
   if(name==='at')loadAtAll();
   if(name==='rec')loadRecords();
@@ -396,6 +408,90 @@ function closeModal(saved){
   if(!$('modal-mask').classList.contains('show'))return;
   if(DIRTY&&saved!==true&&!confirm('改动还没保存，确定关闭？'))return;
   DIRTY=false;$('modal-mask').classList.remove('show');
+}
+
+/* ==================== 暂存区 ==================== */
+let PEND={items:[],fresh:[],restart:{}},PEND_TIMER=0;
+const PICKED=new Set();
+const pill=(cls,text,title)=>`<span class="pill ${cls}"${title?` title="${esc(title)}"`:''}>${esc(text)}</span>`;
+async function loadPend(){applyPend(await api('/pending'),'读取暂存区失败')}
+/* 出错的回复里也带着最新数据（想处理的那一份可能刚被新的上传取代），照样重画。
+   有正在编译的就过几秒再看一眼 */
+function applyPend(r,fail){
+  if(r.items){PEND=r;renderPend()}
+  if(!r.success)toast(r.error||fail);
+  clearTimeout(PEND_TIMER);
+  if(PEND.items.some(x=>x.stage!=='staged'))PEND_TIMER=setTimeout(()=>{if($('tab-pend').style.display!=='none')loadPend()},4000);
+  return !!r.success;
+}
+function pendKind(x){
+  return pill(x.is_new?'ok':'gray',x.is_new?'新游戏':'更新')+' '
+    +(x.whole?(x.mode==='file'?pill('gray','整包 + 单文件'):pill('gray','整包')):pill('gray','单文件'));
+}
+function pendChecks(x){
+  const t=x.test||{};
+  return (x.forced?pill('man','强制上传，没审'):x.verdict==='pass'?pill('ok','初审通过'):pill('man','没做初审'))+' '
+    +(t.status==='success'?pill('ok','编译测试通过'):t.status?pill('man','没编译成',t.error):x.forced?pill('man','没做编译测试'):'');
+}
+function pendStage(x){
+  if(x.stage==='staged')return x.note?pill('no','没上成'):pill('man','等待复审');
+  return x.stage==='queued'?pill('ok',x.working?'正在上线…':'排队上线'):pill('gray',x.working?'编译测试中…':'等编译测试');
+}
+function renderPend(){
+  const wait=PEND.items.filter(x=>x.stage==='staged'),ids=new Set(wait.map(x=>x.id));
+  [...PICKED].forEach(id=>{if(!ids.has(id))PICKED.delete(id)});
+  $('pend-count').textContent=wait.length?` (${wait.length})`:'';
+  const res=PEND.restart||{};
+  $('pend-restart').innerHTML=PEND.fresh.length?`<div class="result show ${res.status&&!res.ok?'err':'ok'}" style="margin:0 0 14px">
+    已编译、等重启才能玩的新游戏：${PEND.fresh.map(esc).join('、')}。${!res.status?'队列做完后请求计划重启':res.ok?'已请求计划重启'+(res.active_matches?`，还剩 ${res.active_matches} 局`:'')
+      :`计划重启请求失败：${esc(res.error||'')} <button class="btn btn-sm" style="margin-left:8px" onclick="askRestart(this)">重新请求</button>`}</div>`:'';
+  $('pend-table').innerHTML=PEND.items.length?`<div class="tbl-wrap"><table><thead><tr>
+    <th style="width:1%"><input type="checkbox" style="width:auto" ${wait.length&&PICKED.size===wait.length?'checked':''} onclick="pickAll(this.checked)"></th>
+    <th>游戏</th><th>类型</th><th>上传者</th><th>检查</th><th>状态</th><th></th></tr></thead><tbody>${PEND.items.map(pendRow).join('')}</tbody></table></div>`
+    :'<div class="empty">没有等着复审的</div>';
+  $('btn-approve').disabled=!PICKED.size;$('btn-approve').textContent=PICKED.size?`通过所选（${PICKED.size}）`:'通过所选';
+}
+function pendRow(x){
+  const live=x.stage==='staged';
+  return `<tr>
+    <td>${live?`<input type="checkbox" style="width:auto" data-id="${esc(x.id)}" ${PICKED.has(x.id)?'checked':''} onclick="pick(this.dataset.id,this.checked)">`:''}</td>
+    <td style="min-width:110px"><button class="btn-link" style="font-size:13px;font-weight:700;text-align:left" onclick="openRecord('${esc(x.id)}')">${esc(x.title)}</button><div class="mono hint">${esc(x.game)}${x.files.length?' / '+esc(x.files.join('、')):''}</div></td>
+    <td>${pendKind(x)}${x.includes.length?`<div class="hint">合并了 ${x.includes.length+1} 次上传</div>`:''}</td>
+    <td style="white-space:nowrap">${esc(x.username||'-')}<div class="mono hint">${esc(x.time)}</div></td>
+    <td>${pendChecks(x)}</td>
+    <td>${pendStage(x)}${x.note?`<div class="hint" style="color:var(--danger);max-width:280px;word-break:break-word">${esc(x.note)}</div>`:''}</td>
+    <td style="white-space:nowrap"><button class="btn btn-sm btn-line" onclick="openRecord('${esc(x.id)}')">查看</button>
+      ${live?`<button class="btn btn-sm btn-soft" onclick="askDeny('${esc(x.id)}')">拒绝</button>`:''}</td>
+  </tr>`;
+}
+function pick(id,on){on?PICKED.add(id):PICKED.delete(id);renderPend()}
+function pickAll(on){PICKED.clear();if(on)PEND.items.forEach(x=>{if(x.stage==='staged')PICKED.add(x.id)});renderPend()}
+async function approvePend(ids){
+  const list=PEND.items.filter(x=>ids.includes(x.id)),fresh=list.filter(x=>x.is_new).length;
+  if(!list.length)return toast('这一份已经不在等待复审了');
+  if(!confirm(`通过 ${list.map(x=>'「'+x.title+'」').join('')}？\n\n会逐个编译上线${fresh?`；里面有 ${fresh} 个新游戏，全部做完后请求一次计划重启`:'，马上热更新'}。`))return;
+  const r=await api('/pending/approve','POST',{ids});
+  if(applyPend(r,'操作失败')){toast(`已通过 ${r.count} 个，正在排队上线`)}
+}
+function askDeny(id){
+  const x=PEND.items.find(y=>y.id===id);
+  if(!x)return toast('这一份已经不在暂存区了');
+  openModal('拒绝「'+x.title+'」',`<div class="field"><label>原因（会发到群里并 @ 上传者）</label>
+    <textarea id="deny-reason" rows="4" maxlength="300" style="font-family:inherit" placeholder="例如：规则第 3 条的描述不合适，请改掉再传"></textarea></div>
+    <div class="hint">拒绝后暂存的内容会删掉，新游戏的目录名也会放出来；同样的文件不能原样再传。${x.forced?'强制上传的不发群消息。':''}</div>
+    <div class="actions" style="margin-top:14px"><button class="btn btn-soft" onclick="closeModal()">取消</button>
+      <button class="btn btn-accent" data-id="${esc(id)}" onclick="denyPend(this)">拒绝</button></div>`);
+  $('deny-reason').focus();
+}
+async function denyPend(btn){
+  setBusy(btn,true);
+  const ok=applyPend(await api('/pending/deny','POST',{id:btn.dataset.id,reason:$('deny-reason').value}),'操作失败');
+  setBusy(btn,false,'拒绝');
+  if(ok){closeModal(true);toast('已拒绝')}
+}
+async function askRestart(btn){
+  setBusy(btn,true);
+  if(applyPend(await api('/pending/restart','POST',{}),'请求失败'))toast('已请求计划重启');
 }
 
 /* ==================== 配置 ==================== */
@@ -518,49 +614,27 @@ async function testCompile(){
 /* ==================== 审核记录 ==================== */
 function verdictPill(rec){
   const forced=rec.forced?' <span class="pill man">强制</span>':'';
-  if(rec.stage==='deployed')return '<span class="pill ok">已上传</span>'+forced;
+  if(rec.stage==='deployed')return '<span class="pill ok">已上线</span>'+forced;
   if(rec.manual)return '<span class="pill man">需人工</span>'+forced;
   if(rec.verdict==='reject')return '<span class="pill no">未通过</span>';
-  if(rec.verdict==='skip')return '<span class="pill gray">未审核</span>';
-  return `<span class="pill man">${esc(STAGE_LABEL[rec.stage]||rec.stage||'-')}</span>`+forced;
+  const cls=['test','denied'].includes(rec.stage)?'no':rec.stage==='merged'?'gray':'man';
+  return `<span class="pill ${cls}">${esc(STAGE_LABEL[rec.stage]||rec.stage||'-')}</span>`+forced;
 }
 function catText(rec){
   const cats=rec.categories||[];
   if(!cats.length)return rec.error?esc(String(rec.error).slice(0,60)):'-';
   return cats.map(c=>esc(LABELS[c]||c)).join('、');
 }
-const COMPILE_LABEL={success:'编译✓',failed:'编译✗',timeout:'编译超时',error:'编译异常',invalid:'目标名非法',misconfig:'接口配置有误',disabled:'未启用编译'};
+const COMPILE_LABEL={success:'编译✓',failed:'编译✗',timeout:'编译超时',error:'编译异常',invalid:'目标名非法',misconfig:'接口配置有误'};
+const TEST_LABEL={success:'编过了',failed:'编不过',outside:'读了外面的文件',error:'没编译成'};
+/* 正式编译的结果；编过了就是已上线，不用再说一遍 */
 function compilePill(rec){
-  const c=rec.compile||{},st=c.status;
-  if(!st)return '';
-  if(st==='success')return ' <span class="pill ok">编译✓</span>';
-  if(st==='disabled')return ' <span class="pill gray">未编译</span>';
-  return (st==='timeout'?' <span class="pill man">编译超时</span>'
-    :' <span class="pill no">'+esc(COMPILE_LABEL[st]||'编译✗')+'</span>')+rollbackPill(rec);
+  const st=(rec.compile||{}).status;
+  return !st||st==='success'?'':' <span class="pill '+(st==='timeout'?'man':'no')+'">'+esc(COMPILE_LABEL[st]||'编译✗')+'</span>';
 }
-/* 编译没过之后服务器上的代码怎么样了（对应 app/deploy.py 的 describe_rollback）。
-   面板只有管理员看得到，回滚的报错原文（带服务器路径）在这里可以展示 */
-function rollbackPill(rec){
-  const rb=rec.rollback;
-  if(!rb||rb.skipped)return '';
-  if(!rb.ok)return ' <span class="pill no">回滚失败</span>';
-  return rb.pending?' <span class="pill man">暂存待重编</span>':' <span class="pill gray">已回滚</span>';
-}
-function rollbackText(rec){
-  const rb=rec.rollback||{};
-  if(!Object.keys(rb).length)return '-';
-  const single=rec.mode==='file';
-  let t;
-  if(rb.skipped)t='未自动回滚（依据的是旧版本插件的记录），新代码仍在服务器上';
-  else if(!rb.ok)t=!rb.taken?'自动回滚失败，新代码仍在服务器上'
-    :(rb.pending?'新代码已暂存待重编':'新代码已撤下')+'，但上一版本没能放回服务器';
-  else if(rb.pending)t='新代码已暂存待重编（'+rb.pending+'），'
-    +(rb.action==='restored'?'服务器上暂时恢复为上一版本':single?'新加的文件暂时从服务器上撤下':'新游戏目录暂时从服务器上撤下');
-  else if(rb.action==='restored')t='已回滚：编不过的新代码已撤下，服务器上恢复为上一版本';
-  else if(single)t='已回滚：新加的文件已从服务器上撤下';
-  else t='已回滚：新游戏目录已移除，下次上传仍按新游戏处理'+(rb.unbound?'，自动绑定的目录权限已一并收回':'');
-  if(rb.error&&!rb.skipped)t+='；错误：'+String(rb.error).slice(0,200);
-  return t;
+function testText(t){
+  if(!t||!t.status)return '-';
+  return [TEST_LABEL[t.status],t.elapsed_sec!=null?'用时 '+t.elapsed_sec+'s':'',t.status==='success'?'':t.error].filter(Boolean).join(' · ');
 }
 function compileText(c){
   if(!c||!c.status)return '-';
@@ -603,7 +677,7 @@ async function loadRecords(more){
   $('rec-keep').textContent=`记录与留档只留 ${r.keep_days} 天，每天自动清理`;
   $('st-total').textContent=s.total??0;$('st-pass').textContent=s.passed??0;
   $('st-reject').textContent=s.rejected??0;$('st-manual').textContent=s.manual??0;
-  $('st-pass-label').textContent=s.forced?`已上传（含强制 ${s.forced}）`:'已上传';
+  $('st-pass-label').textContent=s.forced?`已上线（含强制 ${s.forced}）`:'已上线';
   if(!RECORDS.length){$('rec-table').innerHTML='<div class="empty">暂无审核记录</div>';return}
   const rows=RECORDS.map(rec=>`<tr>
     <td class="mono">${esc(rec.time||'')}</td>
@@ -649,13 +723,15 @@ async function openRecord(id){
     ['未通过分类',(rec.categories||[]).map(c=>LABELS[c]||c).join('、')||'-'],
     ['需人工处理',rec.manual?'是':'否'],['模型',rec.model||'-'],['耗时',(rec.elapsed??'-')+'s'],
     ['审核 HTTP 状态',rec.http_status??'-'],['审核尝试次数',rec.attempts||'-'],
-    ['新游戏',rec.is_new?'是'+(rec.perm_bound?'（已绑定目录权限）':'（未绑定权限）'):'否'],
-    ['编译结果',compileText(rec.compile)],['计划重启',restartText(rec.restart)],
-    ['服务器上的代码',rollbackText(rec)],
-    ['落地路径',rec.dest||'-'],['旧内容备份',rec.backup||'-'],
+    ['新游戏',rec.is_new?'是'+(rec.perm_bound?'（已绑定目录权限）':''):'否'],
+    ['编译测试（沙箱）',testText(rec.test)],
+    ['人工复审',rec.stage==='denied'?'拒绝：'+(rec.reason||''):rec.approved?'通过 '+fmtTime(rec.approved):'-'],
+    ['合并了更早的上传',(rec.includes||[]).join('、')||'-'],['并入 / 被取代',rec.into||'-'],
+    ['上线时间',fmtTime(rec.live_at)],['上线编译',compileText(rec.compile)],['计划重启',restartText(rec.restart)],
+    ['旧内容备份',rec.backup||'-'],
     ['压缩包留档',rec.archive_file||'-'],['审核留档',rec.review_file||'-'],
-    ['内容 SHA256',rec.sha256||'-'],['依据记录',rec.source_record||'-'],
-    ['错误',rec.error||'无'],
+    ['内容 SHA256',rec.sha256||'-'],
+    ['错误',rec.note||rec.error||'无'],
   ].map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')+reportRow(rec);
   openModal('审核详情 '+id,`<dl class="kv">${kv}</dl>
     <div class="hint" style="margin-bottom:8px">以下为审核服务的完整回复（群内不输出，仅留档于 data/reviews/）</div>
@@ -945,7 +1021,7 @@ function renderDirStats(stats){
 }
 function fileRow(f){
   if(f.kind==='backup'||f.kind==='pending'){
-    const what=f.kind==='pending'?'待重编暂存（删掉后该记录无法再 /compile）':'备份文件夹';
+    const what=f.kind==='pending'?'暂存区的内容':'备份文件夹';
     return `<tr>
       <td class="mono">📁 ${esc(f.display)}<div class="hint">${what} · ${f.count||0} 个文件</div></td>
       <td class="mono">${fmtSize(f.size)}</td>
@@ -982,7 +1058,7 @@ async function viewFile(path){
 }
 async function delFile(path,isBackup){
   const tip=!isBackup?('删除 '+path+' ？')
-    :/^pending\//.test(path)?('删除待重编暂存 '+path.replace(/^pending\//,'')+' ？删除后这条记录无法再 /compile，上传者只能重新上传。')
+    :/^pending\//.test(path)?('删除暂存区里留下的 '+path.replace(/^pending\//,'')+' ？')
     :('删除整个备份文件夹 '+path.replace(/^backups\//,'')+' ？其中全部文件将一并删除。');
   if(!confirm(tip))return;
   const r=await api('/file/delete','POST',{path});
@@ -993,7 +1069,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 $('modal-body').addEventListener('input',()=>{DIRTY=true});
 
 $('provider_id').onchange=()=>{CFG.model='';fillModelOptions()};
-loadConfig();loadRecords();
+loadPend();loadConfig();loadRecords();
 </script>
 </body>
 </html>

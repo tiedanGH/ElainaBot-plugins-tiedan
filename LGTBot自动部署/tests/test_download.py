@@ -19,7 +19,7 @@ store.init()
 def add(rid, **kw):
     r = {'id': rid, 'review_file': '', 'archive_file': ''}
     r.update(kw)
-    store.add_record(r)
+    store.save_record(r)
     return r
 
 

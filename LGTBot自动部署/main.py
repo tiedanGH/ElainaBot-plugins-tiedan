@@ -264,13 +264,13 @@ from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
 
-from .app import announce, config, download, flow, store, webapi
+from .app import announce, config, download, flow, store, tasks, webapi
 
 __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
-    'description': '/upload 引用群文件上传到 lgtbot 目录, 自动内容审核 + 请求编译 + 目录权限管理',
-    'version': '1.23.0',
+    'description': '/upload 引用群文件上传游戏: 自动初审 + 沙箱编译, 管理员复审通过后编译上线',
+    'version': '2.0.0',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -290,26 +290,17 @@ _ICON = (
 # owner_only 由框架把关 —— 非主人命中时框架直接回「仅主人」模板并终止匹配链
 # (见 core/plugin/_dispatch.py), 所以普通处理器不会把 force 误当成文件夹名。
 @handler(r'^/?upload\s+(?i:force|f)(?:\s+([\s\S]+))?$', name='LGTBot强制部署',
-         desc='/upload force [文件夹名] — 跳过内容审核与查重直传 lgtbot (仅主人)',
+         desc='/upload force [文件夹名] — 跳过审核与查重直接上线 (仅主人)',
          owner_only=True, group_only=True, ignore_at_check=True, priority=10, block=True)
 async def cmd_upload_force(event, match):
     await flow.handle(event, (match.group(1) or '').strip(), force=True)
 
 
 @handler(r'^/?upload(?:\s+([\s\S]+))?$', name='LGTBot部署',
-         desc='/upload [文件夹名] — 引用自己发的群文件上传到 lgtbot (审核通过后落地)',
+         desc='/upload [文件夹名] — 引用自己发的群文件上传到 lgtbot (管理员复审通过后上线)',
          group_only=True, ignore_at_check=True, priority=5, block=True)
 async def cmd_upload(event, match):
     await flow.handle(event, (match.group(1) or '').strip())
-
-
-# 重新编译: 只给编译进程被占用这类**临时**失败用 —— 那种情况源码没问题, 而原样重传
-# 会被查重拒收。代码真编不过就该改完重新 /upload, flow 会拒绝 (见 handle_recompile)。
-@handler(r'^/?compile(?:\s+([\s\S]+))?$', name='LGTBot重新编译',
-         desc='/compile <文件夹名> — 重新编译 (仅上次是临时性编译失败时可用, 无需重传)',
-         group_only=True, ignore_at_check=True, priority=5, block=True)
-async def cmd_recompile(event, match):
-    await flow.handle_recompile(event, (match.group(1) or '').strip())
 
 
 # 打包下载: 所有人可用。不设 group_only —— 主人私聊 bot 也能用; 其他人只在「生效范围」的
@@ -350,6 +341,6 @@ async def _on_load():
 
 @on_unload
 async def _on_unload():
-    flow.cancel_all()
+    await tasks.stop()
     unregister_page(_PAGE_KEY)
     log.info('LGTBot 自动部署插件已卸载')

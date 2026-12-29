@@ -1,4 +1,4 @@
-"""Web 面板路由 /api/ext/lgtbotdeploy/* — 配置、目录权限、@全体、审核记录、数据文件浏览。
+"""Web 面板路由 /api/ext/lgtbotdeploy/* — 配置、暂存区、目录权限、@全体、审核记录、数据文件浏览。
 
 路由由框架 register_route 动态查表执行, 插件热重载即时生效, 卸载时框架自动
 注销, 无需手动清理。默认 auth=True: 请求需带后台登录 token。
@@ -12,7 +12,7 @@ from aiohttp import web
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.web_pages import register_route
 
-from . import announce, central, config, deploy, review, store, templates
+from . import announce, central, config, deploy, pending, review, store, templates
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -26,6 +26,10 @@ def register_routes():
     register_route('POST', PREFIX + '/test', _test_connection)
     register_route('POST', PREFIX + '/compile/test', _test_compile)
     register_route('GET', PREFIX + '/models', _get_models)
+    register_route('GET', PREFIX + '/pending', _get_pending)
+    register_route('POST', PREFIX + '/pending/approve', _approve_pending)
+    register_route('POST', PREFIX + '/pending/deny', _deny_pending)
+    register_route('POST', PREFIX + '/pending/restart', _restart_pending)
     register_route('GET', PREFIX + '/records', _get_records)
     register_route('GET', PREFIX + '/record', _get_record)
     register_route('GET', PREFIX + '/record/download', _download_record)
@@ -111,6 +115,36 @@ async def _get_models(request: web.Request):
     except Exception as e:  # noqa: BLE001
         return web.json_response({'success': False, 'error': str(e)[:300], 'providers': []})
     return web.json_response({'success': True, **result})
+
+
+# ==================== 暂存区 ====================
+
+def _pending_ok(err: str = '', **extra):
+    """「暂存区」页的数据; 有错误时也带上 —— 想处理的那一份可能刚被新的上传取代了。"""
+    return web.json_response({'success': not err, 'error': err, **pending.overview(), **extra})
+
+
+async def _get_pending(request: web.Request):
+    return _pending_ok()
+
+
+async def _approve_pending(request: web.Request):
+    """通过, 可以一次通过多个: {ids: [记录号]}。"""
+    ids = (await _json(request)).get('ids')
+    n = pending.approve({str(x) for x in ids} if isinstance(ids, list) else set())
+    return _pending_ok('' if n else '这些已经不在等待复审了', count=n)
+
+
+async def _deny_pending(request: web.Request):
+    """拒绝: {id, reason}, 原因会发到群里。"""
+    body = await _json(request)
+    return _pending_ok(pending.deny(str(body.get('id') or ''), body.get('reason')))
+
+
+async def _restart_pending(request: web.Request):
+    """计划重启请求失败之后, 再请求一次。"""
+    res = await pending.request_restart()
+    return _pending_ok('' if res['ok'] else f'计划重启请求失败: {res["error"]}')
 
 
 # ==================== 审核记录 ====================
