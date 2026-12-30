@@ -25,7 +25,7 @@ DEFAULTS = {
     'enabled': True,
     # ---- 权限: 指令所有人可用, 但仅这些群生效 (群 openid; 空 = 任何群都不生效) ----
     'allowed_groups': [],
-    # ---- 完成后 @ 通知的部署人员 (用户 openid) ----
+    # ---- 等着复审、要人工处理时 @ 的部署人员 (用户 openid) ----
     'notify_users': [],
     # ---- 上传目录: /upload 的唯一落地位置 (lgtbot games 目录, 服务器绝对路径) ----
     'upload_dir': '',
@@ -69,7 +69,7 @@ WRITABLE = tuple(DEFAULTS.keys())
 _COMMENTS = {
     'enabled': '插件总开关',
     'allowed_groups': '允许执行 /upload 指令的群 openid, 空列表 = 任何群都不生效',
-    'notify_users': '每次执行完成后在群内 @ 的部署人员 openid (force 强制上传不通知)',
+    'notify_users': '部署人员 openid, 有内容等待复审或需人工处理时在群内 @ 通知 (force 强制上传不通知)',
     'upload_dir': 'lgtbot 上传目录 (服务器绝对路径), /upload 的唯一落地位置',
     'required_files': '压缩包必须包含的文件清单 (按文件名匹配, 任意层级), 缺一即拒绝 (force 同样检查); 空列表 = 不检查',
     'keep_replaced_backup': '上线后是否继续保留被替换的旧目录/旧文件 (data/backups); 关闭时仍会临时保留, 供编译失败时回滚, 成功后删除',

@@ -23,8 +23,8 @@ force 由主人本人发起, 完成后不再 @ 通知部署人员。
   · 收到文件后**先回一条确认消息**再进入审核 —— 让上传者立刻知道服务在线;
     这条消息里不写任何审核细节。
   · 下载与审核放到后台任务里跑: 框架对 handler 有 300 秒硬超时, 而一次审核可能更久。
-  · 任何一步失败都写记录 + 在群里给结论。上传者自己就能处理的拒收 (重复上传、隐藏文件、
-    .py、名称不一致) 不 @ 人; 其余要人出手的 @ 部署人员。
+  · 任何一步失败都写记录 + 在群里给结论。上传者改了就能重传的 (审核不通过、缺文件、隐藏文件、重复
+    上传等) @ 上传者; 要人工处理的 (下载失败、审核服务异常等) @ 部署人员。通过了 @ 部署人员来复审 (pending._test)。
   · 同时只处理一个上传 (解压 / 审核都吃内存与带宽), 排队请求直接拒绝。
   · 记录在开始时就写下 (stage='received'), 走一步改一步: 机器人半路重启了, 下次加载能认出来, 在群里
     说一声 (_recover), 不会石沉大海。
@@ -357,7 +357,8 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
     if not single and ext in quoted.UNSUPPORTED_EXTS:
         # ext 只会是 UNSUPPORTED_EXTS 里的固定几个, 不是上传者写的字
         record.update(stage='download', error=f'暂不支持 {ext}, 请改用 zip 或 tar.gz 重新打包')
-        return await _finish_fail(event, cfg, record, '压缩格式不支持', reason=record['error'])
+        return await _finish_fail(event, cfg, record, '压缩格式不支持', reason=f'暂不支持 {ext}',
+                                  suffix='请改用 zip 或 tar.gz 重新打包上传')
     max_bytes = int(cfg['max_archive_mb']) * 1024 * 1024
     data, err = await quoted.download(ref['url'], max_bytes, int(cfg['download_timeout']))
     if data is None:
@@ -389,10 +390,9 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
                             f'旧结论「{_record_outcome(dup)}」')
         # 上次那份报告还在就一并递过去: 内容一个字节没改, 上次为什么没过原样适用
         prev = report.existing_link(cfg, dup, report.LINK_TEXT_PREV)
-        # 不 @ 部署人员: 重传同一个包纯属上传者操作失误, 没有任何要人工介入的地方。
         # 原因里只有记录号与固定文案 (_record_outcome 只用固定标签), 可以照发
         return await _finish_fail(event, cfg, record, '重复上传, 已拒收', suffix=_dup_tip(dup),
-                                  extra=[prev] if prev else [], notify_dev=False, reason=record['error'])
+                                  extra=[prev] if prev else [], reason=record['error'])
 
     if cfg.get('keep_archive'):
         record['archive_file'] = store.save_archive(rid, fname, data)
@@ -415,18 +415,18 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
             info = await asyncio.to_thread(archive.extract, data, fname, staging, limits)
         # 成员名是上传者起的: 明细 (str(e)) 只进记录, 群里用 e.public (见 archive.ArchiveError)
         except archive.HiddenMemberError as e:
-            # 必须排在 ArchiveError 之前 (它是子类)。这类不 @ 开发者: 打包时没清干净
-            # 而已, 上传者重打一个就好 —— 不像路径穿越那样需要有人看一眼
+            # 必须排在 ArchiveError 之前 (它是子类)。打包时没清干净而已, 上传者重打一个就好 ——
+            # 不像路径穿越那样需要有人看一眼
             record.update(stage='hidden', error=str(e))
             return await _finish_fail(
-                event, cfg, record, '压缩包含隐藏文件, 已拒收', notify_dev=False, reason=e.public,
+                event, cfg, record, '压缩包含隐藏文件, 已拒收', reason=e.public,
                 suffix='请删除这些以 . 开头的文件/目录后重新打包上传 '
                        '(常见的有 .git、.DS_Store、.vscode)')
         except archive.ScriptMemberError as e:
-            # 同样排在 ArchiveError 之前、同样不 @ 开发者: 删掉重打就好
+            # 同样排在 ArchiveError 之前: 删掉重打就好
             record.update(stage='script', error=str(e))
             return await _finish_fail(
-                event, cfg, record, '压缩包含 .py 文件, 已拒收', notify_dev=False, reason=e.public,
+                event, cfg, record, '压缩包含 .py 文件, 已拒收', reason=e.public,
                 suffix='请删除这些 .py 文件后重新打包上传 (游戏目录无需 Python 脚本, '
                        '生成素材等开发脚本请保留在本地)')
         except archive.ArchiveError as e:
@@ -446,8 +446,7 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
             record.update(stage='name',
                           error=f'压缩包名「{base}」与包内文件夹名「{info["root"]}」不一致')
             return await _finish_fail(
-                event, cfg, record, '名称不一致, 已拒收', notify_dev=False,
-                reason='压缩包名与包内文件夹名不一致',
+                event, cfg, record, '名称不一致, 已拒收', reason='压缩包名与包内文件夹名不一致',
                 suffix='请将压缩包与包内文件夹改为相同名称 (即游戏目录名) 后重新上传')
 
         # 4) 采集送审内容 (仅文字)
@@ -618,36 +617,29 @@ def _size_mb(n: int) -> str:
 _INTERNAL = '插件内部异常, 详情见后台记录'
 
 
-def _fail_text(record: dict, cfg: dict, title: str, suffix: str = '',
-               extra: list | None = None, notify_dev: bool = True, reason: str = '') -> str:
+def _fail_text(record: dict, cfg: dict, title: str, suffix: str = '', extra: list | None = None, reason: str = '') -> str:
     """失败结论: 只给原因与记录号, 不含任何模型输出。``extra`` 是补充明细行。
+
+    ``suffix`` 写上传者该怎么改, 有它就 @ 上传者; 没有的是上传者处理不了的, @ 部署人员。
 
     ``reason`` 必须由调用方给出、且只含固定文案 —— 这里**不读** record['error']: 那是
     给后台的明细, 常带文件名、包内路径与报错原文。没给就不写原因行。
-
-    ``notify_dev=False`` 不 @ 部署人员 —— 用于上传者自己就能处理完、开发者不需要
-    知道的情形 (如重复上传拒收: 内容一个字节没改, 没有任何要人工介入的地方)。
     """
-    lines = [
-        f'⚠️ {title}, 需人工处理' if not suffix else f'⚠️ {title}',
-        f'📦 {notify.what(record)}',
-    ]
+    lines = [f'⚠️ {title}' + ('' if suffix else ', 需人工处理'), f'📦 {notify.what(record)}']
     if reason:
         lines.append(f'❗ 原因: {reason}')
     lines += extra or []
     lines.append(f'🆔 记录: {record["id"]}')
     if suffix:
-        lines.append(f'> 💡 {suffix}')
-    at = notify.mentions(cfg, record) if notify_dev else ''
-    if at:
-        lines.append(at + (' 请知悉' if suffix else ' 请人工处理'))
-    return '\n'.join(lines)
+        lines += [f'> 💡 {suffix}', notify.uploader(record)]
+    elif notify.mentions(cfg, record):
+        lines.append(notify.mentions(cfg, record) + ' 请人工处理')
+    return '\n'.join(lines).rstrip()
 
 
-async def _finish_fail(event, cfg: dict, record: dict, title: str, suffix: str = '',
-                       extra: list | None = None, notify_dev: bool = True, reason: str = ''):
+async def _finish_fail(event, cfg: dict, record: dict, title: str, suffix: str = '', extra: list | None = None, reason: str = ''):
     _persist(record)
-    await notify.send(event, _fail_text(record, cfg, title, suffix, extra, notify_dev, reason))
+    await notify.send(event, _fail_text(record, cfg, title, suffix, extra, reason))
 
 
 # ==================== 送审文本超限 ====================
@@ -738,6 +730,9 @@ async def _finish_reject(event, cfg: dict, record: dict, result: dict):
         if attempts > 1:
             lines.insert(1, f'🔁 已尝试 {attempts} 次 (含 {attempts - 1} 次重试), 重试次数耗尽')
         lines.append(f'🆔 记录: {record["id"]}')
+        at = notify.mentions(cfg, record)
+        if at:
+            lines.append(at + ' 请人工处理')
     else:
         suspect_only = bool(result['findings']) and all(f.get('suspect') for f in result['findings'])
         lines = [
@@ -751,12 +746,9 @@ async def _finish_reject(event, cfg: dict, record: dict, result: dict):
             lines += floc
         lines.append('')
         lines.append(f'🆔 记录: {record["id"]}')
-        # 有报告页就给链接 (上传者自己能看到每条 finding 的完整说明), 否则退回
-        # 「去后台看」—— 上传者进不了后台, 那条只对被 @ 的开发者有意义
-        lines.append(link or '📄 详细说明已留档, 请在后台「LGTBot 自动部署」页查看')
-    at = notify.mentions(cfg, record)
-    if at:
-        lines.append(at + ' 请人工复核')
+        # 有报告页就给链接 (上传者自己能看到每条 finding 的完整说明); 上传者进不了后台, 没有就只能找管理员
+        lines.append(link or '📄 详细说明已留档, 请联系管理员在后台查看')
+        lines.append(notify.uploader(record, '请修改后重新上传' + (', 或联系管理员人工复核' if suspect_only else '')))
     # 审核结论一律走主动消息: 服务异常路径最长要跑 3 次尝试 + 2 次 60s 等待, 被动回复可能已经失效
     await notify.send(event, '\n'.join(lines), active=True)
 
@@ -782,9 +774,8 @@ async def _cancelled(event, record: dict):
 
 
 def _cancel_text(record: dict) -> str:
-    at = f'<@{record["user_id"]}> ' if record.get('user_id') else ''
     return '\n'.join(['⚠️ 处理已中断 (插件重载或机器人重启), 本次上传未完成', f'📦 {notify.what(record)}',
-                      f'🆔 记录: {record["id"]}', f'{at}请稍后重新上传'])
+                      f'🆔 记录: {record["id"]}', notify.uploader(record, '请稍后重新上传')])
 
 
 # ==================== 重复上传 ====================

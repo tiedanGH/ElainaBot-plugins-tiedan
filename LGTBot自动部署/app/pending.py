@@ -198,7 +198,7 @@ async def _test(rec: dict):
         if res['status'] == 'outside':
             lines.insert(2, '❗ 原因: 代码在编译时读取了游戏和引擎以外的文件')
         lines.append(report.generate(cfg, rec, 'compile', res) or '📄 编译日志已留档, 请联系管理员在后台查看')
-        lines.append(_at(rec, '请修改后重新上传'))
+        lines.append(notify.uploader(rec, '请修改后重新上传'))
         store.save_record(rec)
         store.drop_pending(rec)
     else:
@@ -210,7 +210,8 @@ async def _test(rec: dict):
         lines.insert(0, f'✅ {"和".join(passed) + "通过，" if passed else ""}已进入暂存区，等待管理员复审')
         if _supersede(rec):
             lines.insert(2, '↪️ 此前等待复审的内容已' + ('并入本次上传' if rec['includes'] else '被本次上传取代'))
-        lines.append(_at(rec))
+        at = notify.mentions(cfg)               # 轮到管理员了, 上传者没有要做的
+        lines.append(at and f'> {at} 复审通知')
     await tasks.finish(notify.tell(rec, '\n'.join(x for x in lines if x)))
 
 
@@ -336,7 +337,7 @@ async def _back(rec: dict, why: str):
     log.warning(f'{store.game_of(rec)} 上线未成功 (记录 {rec["id"]}): {why}')
     if rec.get('forced'):
         await notify.tell(rec, '\n'.join(['❌ 强制上传未能上线, 原因见后台「暂存区」, 可在该页重试或拒绝',
-                                          f'📦 {notify.what(rec)}', f'🆔 记录: {rec["id"]}', _at(rec)]))
+                                          f'📦 {notify.what(rec)}', f'🆔 记录: {rec["id"]}', notify.uploader(rec)]))
 
 
 def _live_text(rec: dict) -> str:
@@ -353,11 +354,7 @@ def _live_text(rec: dict) -> str:
                  '> 💡 游戏规则、描述、成就、倍率等属性的修改需等待 bot 重启后生效']
     if not name:
         lines.append('⚠️ 文件未经内容审核')
-    return '\n'.join([*lines, _at(rec)])
-
-
-def _at(rec: dict, text: str = '') -> str:
-    return f'<@{rec["user_id"]}> {text}'.strip() if rec.get('user_id') else text
+    return '\n'.join([*lines, notify.uploader(rec)])
 
 
 # ==================== 计划重启 ====================
@@ -439,7 +436,7 @@ def deny(rid: str, reason: str) -> str:
     store.append_review_text(rid, f'## 人工复审\n- 未通过: {reason}')
     if not rec.get('forced'):
         tasks.spawn(notify.tell(rec, '\n'.join(['❌ 复审未通过', f'📦 {notify.what(rec)}', f'❗ 原因: {reason}',
-                                                f'🆔 记录: {rid}', _at(rec, '请修改后重新上传')])))
+                                                f'🆔 记录: {rid}', notify.uploader(rec, '请修改后重新上传')])))
     return ''
 
 

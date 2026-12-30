@@ -93,7 +93,6 @@ i_h = src.find('except archive.HiddenMemberError')
 i_a = src.find('except archive.ArchiveError')
 ck('flow 里子类 except 排在父类之前 (否则永远命中不到)', 0 < i_h < i_a, (i_h, i_a))
 ck('走独立 stage=hidden', "record.update(stage='hidden'" in src)
-ck('不 @ 开发者', 'notify_dev=False' in src[i_h:i_a], src[i_h:i_a][:200])
 
 print('\n[6] 单文件: 拦在下载之前')
 GAMES = os.path.join(_env.SANDBOX, 'games')

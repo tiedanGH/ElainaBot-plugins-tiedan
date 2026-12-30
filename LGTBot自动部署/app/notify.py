@@ -77,6 +77,11 @@ def mentions(cfg: dict, record: dict | None = None) -> str:
     return ' '.join(f'<@{uid}>' for uid in cfg.get('notify_users') or [])
 
 
+def uploader(record: dict, text: str = '') -> str:
+    """@ 上传者, 后面跟一句 ``text``。"""
+    return f'<@{record["user_id"]}> {text}'.strip() if record.get('user_id') else text
+
+
 def what(record: dict) -> str:
     """群消息里怎么说这次上传: 只有类型与大小 —— 上传者知道自己传的是哪个。"""
     single = record.get('mode') == 'file'

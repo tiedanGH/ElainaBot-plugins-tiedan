@@ -37,7 +37,8 @@ ck('停在等待复审', rec['stage'] == 'staged' and rec['verdict'] == 'pass' a
 ck('  没进正式目录, 没正式编译, 没请求重启', not rig.live('fresh') and not rig.built and not rig.reasons)
 ck('  群里两条: 收到、进暂存区', len(sent) == 2 and sent[0].startswith('📥 已收到压缩包') and
    sent[1].startswith('✅ 初审和编译测试通过，已进入暂存区，等待管理员复审'), sent)
-ck('  @ 上传者, 带记录号, 不 @ 部署人员', '<@u1>' in sent[1] and rec['id'] in sent[1] and '<@DEV>' not in sent[1], sent[1])
+ck('  带记录号, 在引用里 @ 部署人员来复审, 不 @ 上传者', sent[1].endswith(f'\n🆔 记录: {rec["id"]}\n> <@DEV> 复审通知')
+   and '<@u1>' not in sent[1], sent[1])
 ck('  不带文件名和游戏名', 'fresh' not in ''.join(sent), sent)
 ck('  沙箱里编的就是这一份', rig.tested[-1] == ('fresh', content(rec)) and 'v1' in rig.tested[-1][1]['mygame.cc'], rig.tested)
 ck('  编译测试的结果进留档', '## 编译测试 (沙箱)' in store.get_review_text(rec['id']))
@@ -55,6 +56,29 @@ ck('  请求一次计划重启, 写上游戏名', rig.reasons == ['新游戏《f
 ck('  目录绑给上传者, 暂存删掉', store.perm_get('fresh')['user_id'] == 'u1' and not content(rec))
 ck('  重启之前 @全体 还约不了', announce._waiting(store.at_all_get('fresh')))
 ck('  没有旧内容就没有备份', now['backup'] == '' and 'undo' not in now)
+
+print('\n[1b] 不通过的 @ 上传者去改, 要人工处理的才 @ 部署人员')
+SUSPECT = {**rig.REJECT, 'findings': [{**rig.REJECT['findings'][0], 'suspect': True}]}
+BROKEN = {**rig.PASS, 'verdict': 'reject', 'manual': True, 'retryable': False, 'categories': ['other'], 'error': 'x', 'http_status': 500}
+for why, name, data, result, last in (
+        ('审核未通过', 'm1.zip', rig.game('m1'), [rig.REJECT], '<@u1> 请修改后重新上传'),
+        ('只是疑似违规', 'm2.zip', rig.game('m2'), [SUSPECT], '<@u1> 请修改后重新上传, 或联系管理员人工复核'),
+        ('同一个包再传', 'm1.zip', rig.game('m1'), [], '<@u1>'),
+        ('带隐藏文件', 'm3.zip', rig.game('m3', **{'.x': 'x'}), [], '<@u1>'),
+        ('格式不支持', 'm4.rar', b'Rar!', [], '<@u1>'),
+        ('下载失败', 'm5.zip', '下载失败: HTTP 500', [], '<@DEV> 请人工处理'),
+        ('审核服务异常', 'm6.zip', rig.game('m6'), [BROKEN], '<@DEV> 请人工处理')):
+    rig.reviews[:] = result
+    rec, sent = rig.upload(name, data)
+    ck(f'{why} → {last}', rec['stage'] != 'staged' and sent[-1].split('\n')[-1] == last and sent[-1].count('<@') == 1, sent)
+config.update({'required_files': ['icon.png']})
+rec, sent = rig.upload('m7.zip', rig.game('m7'))
+ck('缺必需文件 → <@u1>', rec['stage'] == 'integrity' and sent[-1].endswith('\n<@u1>') and '<@DEV>' not in sent[-1], sent)
+config.update({'required_files': [], 'notify_users': []})
+rec, sent = rig.upload('m8.zip', rig.game('m8'))
+ck('没填部署人员 → 通过了谁也不 @', rec['stage'] == 'staged' and '<@' not in sent[-1] and '\n>' not in sent[-1], sent)
+config.update({'notify_users': ['DEV']})
+rig.deny(rec)
 
 print('\n[2] 老游戏: 热更新, 不请求重启')
 rig.reasons.clear()

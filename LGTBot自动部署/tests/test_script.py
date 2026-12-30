@@ -95,7 +95,6 @@ i_s = src.find('except archive.ScriptMemberError')
 i_a = src.find('except archive.ArchiveError')
 ck('flow 里子类 except 排在父类之前', 0 < i_s < i_a, (i_s, i_a))
 ck('走独立 stage=script', "record.update(stage='script'" in src)
-ck('不 @ 开发者', 'notify_dev=False' in src[i_s:i_a], src[i_s:i_a][:200])
 
 print('\n[5] 单文件: 拦在下载之前')
 CFG = {'enabled': True, 'allowed_groups': ['g'], 'upload_dir': GAMES,
@@ -162,7 +161,7 @@ rec = store.list_records(1)[0]
 ck('记录 stage=script', rec['stage'] == 'script' and 'generate_assets.py' in rec['error'], rec)
 ck('群里说清楚是 .py, 并给出处理办法', any('压缩包含 .py 文件' in m and '删除这些 .py' in m
                                          for m in sent), sent)
-ck('  不 @ 开发者', not any('<@DEV>' in m for m in sent), sent)
+ck('  @ 上传者, 不 @ 开发者', sent[-1].endswith('\n<@U1>') and not any('<@DEV>' in m for m in sent), sent)
 ck('data/ 下一个 .py 都没有 (原件留档是 .zip, 解压前就拦下)', py_under(store.DATA_DIR) == [],
    py_under(store.DATA_DIR))
 ck('游戏目录也没建出来', not os.path.exists(os.path.join(GAMES, 'angry')))
