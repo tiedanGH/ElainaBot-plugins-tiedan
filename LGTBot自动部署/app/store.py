@@ -12,6 +12,7 @@
     ├── staging/<记录号>/        解压用的临时目录 (用完就删)
     ├── pending/<记录号>/<游戏目录>/  暂存区: 等复审、等上线的内容 (见 pending.py)
     ├── sandbox/                 沙箱编译的临时目录 (编完就删)
+    ├── trials/<记录号>/         试跑的结果 result.json 和每张图 (见 trial.py); lib/ 是等着试跑的游戏库, 用完就删
     ├── backups/<游戏目录>.<时间戳>/  上线时换下来的旧内容 (单文件更新只有被换掉的那几个)
     ├── diagnostics/<记录号>.json  未能定位到文件时的原始消息载荷
     └── reports/<记录号>-<随机串>.html  初审未通过 / 编译测试未通过的报告页 (见 report.py)
@@ -42,6 +43,7 @@ STAGING_DIR = os.path.join(DATA_DIR, 'staging')
 BACKUPS_DIR = os.path.join(DATA_DIR, 'backups')
 PENDING_DIR = os.path.join(DATA_DIR, 'pending')
 SANDBOX_DIR = os.path.join(DATA_DIR, 'sandbox')
+TRIALS_DIR = os.path.join(DATA_DIR, 'trials')
 DIAG_DIR = os.path.join(DATA_DIR, 'diagnostics')
 # 唯一一个会被 Web 服务器直接对外提供的目录 (站点侧反代), 文件名带随机串防枚举
 REPORTS_DIR = os.path.join(DATA_DIR, 'reports')
@@ -53,7 +55,7 @@ PROPS_FILE = 'mygame.cc'         # 游戏名 / 简介写在这个文件里
 
 def init():
     for d in (DATA_DIR, REVIEWS_DIR, ARCHIVES_DIR, STAGING_DIR, BACKUPS_DIR, PENDING_DIR,
-              DIAG_DIR, REPORTS_DIR):
+              TRIALS_DIR, DIAG_DIR, REPORTS_DIR):
         os.makedirs(d, exist_ok=True)
 
 
@@ -223,6 +225,8 @@ def delete_record(rid: str, with_files: bool = True) -> dict:
         # 报告页文件名带不可推导的随机串, 只能按记录里登记的路径删 —— 漏删就等于
         # 记录已消失、页面还挂在公网上
         _drop(resolve(str(target.get('report_file') or '')))
+        if os.path.isdir(trial_dir(target)) and _remove(trial_dir(target)):
+            removed.append(f'trials/{rid}')
     return {'ok': True, 'error': '', 'files': removed}
 
 
@@ -276,13 +280,13 @@ def _line_id(line: str) -> str:
 
 
 def prune_files(keep: set = frozenset()) -> int:
-    """删掉过期的留档: 审核留档、原压缩包、报告页、诊断、暂存、备份。返回删了几份。
+    """删掉过期的留档: 审核留档、原压缩包、报告页、诊断、暂存、试跑结果、备份。返回删了几份。
 
     按名字扫目录, 不靠记录里登记的路径 —— 记录早被单独删掉、留档却还在的也一并收走。
     ``keep`` 是 prune_records 说要留的记录号。
     """
     cutoff, n = _cutoff(), 0
-    for root in (REVIEWS_DIR, ARCHIVES_DIR, REPORTS_DIR, DIAG_DIR, PENDING_DIR, STAGING_DIR):
+    for root in (REVIEWS_DIR, ARCHIVES_DIR, REPORTS_DIR, DIAG_DIR, PENDING_DIR, STAGING_DIR, TRIALS_DIR):
         for name in _names(root):
             m = _RID_RE.match(name)
             if m and m[1] < cutoff and m[0] not in keep:
@@ -593,8 +597,15 @@ def pending_dir(rec: dict) -> str:
     return os.path.join(PENDING_DIR, safe_filename(rec['id']), game_of(rec))
 
 
+def trial_dir(rec: dict) -> str:
+    """这条记录的试跑结果放哪; 里面的 lib/ 是沙箱编出来、等着试跑的游戏库。"""
+    return os.path.join(TRIALS_DIR, safe_filename(rec['id']))
+
+
 def drop_pending(rec: dict):
-    shutil.rmtree(os.path.join(PENDING_DIR, safe_filename(rec['id'])), ignore_errors=True)
+    """离开暂存区: 删掉内容。试跑结果留着备查, 没用上的游戏库不留。"""
+    for path in (os.path.join(PENDING_DIR, safe_filename(rec['id'])), os.path.join(trial_dir(rec), 'lib')):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 # ==================== 面板文件浏览 ====================
@@ -615,14 +626,14 @@ def resolve(rel: str) -> str | None:
 
 
 # 模块目录统计的固定展示顺序 (其后追加未知目录, 最后是根目录散文件)
-_KNOWN_DIRS = ('reviews', 'archives', 'backups', 'pending', 'diagnostics', 'staging')
-# 按「整夹」展示与删除的目录: backups/ 的备份单元、pending/ 的暂存区内容
-_UNIT_DIRS = {'backups': 'backup', 'pending': 'pending'}
+_KNOWN_DIRS = ('reviews', 'archives', 'backups', 'pending', 'trials', 'diagnostics', 'staging')
+# 按「整夹」展示与删除的目录: backups/ 的备份单元、pending/ 的暂存区内容、trials/ 的试跑结果
+_UNIT_DIRS = {'backups': 'backup', 'pending': 'pending', 'trials': 'trial'}
 _ROOT_STAT = '(根目录)'
 
 
 def _backup_unit(rel: str) -> str:
-    """把 backups/ 与 pending/ 内文件的相对路径归到前两段 (那一层的文件夹), 面板按整夹展示与删除。"""
+    """把 _UNIT_DIRS 里的文件的相对路径归到前两段 (那一层的文件夹), 面板按整夹展示与删除。"""
     return '/'.join(rel.split('/')[:2])
 
 
@@ -633,7 +644,7 @@ def list_entries() -> dict:
       · entries — 普通文件为 {path, display, size, mtime, viewable, kind:'file'};
         backups/ 内的文件聚合成 {path, display, size, mtime, count, kind:'backup'},
         display 去掉 backups/ 前缀, 不展示内部文件; pending/ 同样按 pending/<记录号>
-        聚合成 kind:'pending', display 为「<记录号>/<游戏目录>」。
+        聚合成 kind:'pending', display 为「<记录号>/<游戏目录>」; trials/ 聚合成 kind:'trial'。
       · stats — 每个顶层模块目录的 {name, size, count}, 已知目录即使为空也列出。
     """
     init()
@@ -712,17 +723,17 @@ def read_file(rel: str) -> tuple[str, str]:
 def delete_entry(rel: str) -> str:
     """删除 data/ 内的留档文件或备份文件夹; 返回错误信息 (空串 = 成功)。
 
-    目录删除只允许发生在 backups/ 与 pending/ 内 (面板的整夹删除), 其余模块目录
+    目录删除只允许发生在 backups/、pending/ 与 trials/ 内 (面板的整夹删除), 其余模块目录
     (reviews/ archives/ …) 只能按单个文件删; 配置文件禁止删除。
     """
     full = resolve(rel)
     if not full or not os.path.exists(full):
         return '文件不存在'
     if os.path.isdir(full):
-        broot = next((r for r in map(os.path.realpath, (BACKUPS_DIR, PENDING_DIR))
+        broot = next((r for r in map(os.path.realpath, (BACKUPS_DIR, PENDING_DIR, TRIALS_DIR))
                       if full.startswith(r + os.sep)), '')
         if not broot:
-            return '只允许删除 backups 或 pending 下的文件夹'
+            return '只允许删除 backups、pending 或 trials 下的文件夹'
         unit = os.path.relpath(full, broot).split(os.sep)[0]
         if any(r['id'] == unit and r.get('stage') in ACTIVE for r in list_records()):
             return '这一份还在暂存区, 请在「暂存区」页通过或拒绝'

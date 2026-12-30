@@ -13,7 +13,7 @@ from aiohttp import web
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.web_pages import register_route
 
-from . import announce, central, config, deploy, pending, recheck, review, store, templates
+from . import announce, central, config, deploy, pending, recheck, review, store, templates, trial
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -34,6 +34,10 @@ def register_routes():
     register_route('POST', PREFIX + '/pending/approve', _approve_pending)
     register_route('POST', PREFIX + '/pending/deny', _deny_pending)
     register_route('POST', PREFIX + '/pending/restart', _restart_pending)
+    register_route('GET', PREFIX + '/trial', _get_trial)
+    register_route('GET', PREFIX + '/trial/image', _get_trial_image)
+    register_route('POST', PREFIX + '/trial/retry', _retry_trial)
+    register_route('POST', PREFIX + '/trial/check', _check_trial)
     register_route('GET', PREFIX + '/records', _get_records)
     register_route('GET', PREFIX + '/record', _get_record)
     register_route('GET', PREFIX + '/record/download', _download_record)
@@ -162,7 +166,10 @@ async def _get_pending_diff(request: web.Request):
 
 async def _get_pending_image(request: web.Request):
     """一张图片, ``old=1`` 取正式版里的。只发这一份里有的图片。"""
-    path = await _look(request, recheck.image, request.query.get('path', ''), request.query.get('old') == '1')
+    return _image(await _look(request, recheck.image, request.query.get('path', ''), request.query.get('old') == '1'))
+
+
+def _image(path):
     if not path or not os.path.isfile(path):
         return web.json_response({'success': False, 'error': '图片不存在'}, status=404)
     return web.FileResponse(path, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
@@ -185,6 +192,35 @@ async def _restart_pending(request: web.Request):
     """计划重启请求失败之后, 再请求一次。"""
     res = await pending.request_restart()
     return _pending_ok('' if res['ok'] else f'计划重启请求失败: {res["error"]}')
+
+
+# ==================== 试跑 ====================
+# 上线或拒绝之后结果还留着, 所以按记录号取, 不限于暂存区里的
+
+async def _get_trial(request: web.Request):
+    rec = store.get_record(request.query.get('id', ''))
+    if not rec:
+        return web.json_response({'success': False, 'error': '记录不存在'})
+    state = rec.get('trial') or {}
+    return web.json_response({'success': True, 'trial': state, 'result': trial.result(rec) if state.get('status') == 'done' else {}})
+
+
+async def _get_trial_image(request: web.Request):
+    rec = store.get_record(request.query.get('id', ''))
+    return _image(trial.image(rec, request.query.get('file', '')) if rec else '')
+
+
+async def _retry_trial(request: web.Request):
+    """重新试跑: {id}。"""
+    return _pending_ok(pending.retry_trial(str((await _json(request)).get('id') or '')))
+
+
+async def _check_trial(request: web.Request):
+    """试一下隔离环境、驱动、出图行不行。"""
+    path = config.upload_target()['path']
+    if not path:
+        return web.json_response({'success': False, 'error': '还没填 lgtbot 上传目录'})
+    return web.json_response({'success': True, 'rows': await trial.probe(pending.engine_dir(config.upload_target()))})
 
 
 # ==================== 审核记录 ====================

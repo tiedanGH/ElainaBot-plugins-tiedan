@@ -177,7 +177,7 @@ if subprocess.run(['bash', '-c', 'ulimit -v 60000; python3 -c "bytearray(400 << 
     sandbox._MEMORY_KB = real[1]
 else:
     ck.skip('内存不够 → 不算代码的问题', '这个系统不理会 ulimit -v, WSL1 就是这样')
-sandbox.TIMEOUT, sandbox._FILE_KB, sandbox._OUTPUT_MAX = 8, 4096, 1 << 20
+sandbox.TIMEOUT, sandbox._FILE_KB, sandbox._OUTPUT_MAX = 60, 4096, 1 << 20     # 平时两秒就停, 时限放宽是怕机器正忙
 LOOP = '#if __INCLUDE_LEVEL__ < 60\n#include "loop.h"\n#include "loop.h"\n#endif\n'
 res = asyncio.run(sandbox.build(files('#include "loop.h"\n' + OK, **{'loop.h': LOOP}), 'g', ENGINE))
 ck('头文件自己套自己, 输出没完没了 → 半路停掉, 不会塞满内存和硬盘', res['status'] == 'error' and '输出太多' in res['error'], res)

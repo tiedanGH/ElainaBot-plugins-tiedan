@@ -33,8 +33,8 @@ def _sha(path):
 
 
 def drift():
-    rels = list(_SYNCED) + [os.path.relpath(p, WORKSPACE)
-                            for p in glob.glob(os.path.join(WORKSPACE, 'app', '*.py'))]
+    rels = list(_SYNCED) + [os.path.relpath(p, WORKSPACE) for pattern in (('app', '*.py'), ('trial', '*'))
+                            for p in glob.glob(os.path.join(WORKSPACE, *pattern))]
     out = []
     for rel in sorted(set(rels)):
         a = _sha(os.path.join(WORKSPACE, rel))

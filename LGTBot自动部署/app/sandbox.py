@@ -46,9 +46,10 @@ def _result(status: str, error: str = '', **kw) -> dict:
     return {'status': status, 'error': error, 'returncode': None, 'elapsed_sec': None, 'log_tail': '', 'used': [], **kw}
 
 
-async def build(files: dict, game: str, engine: str) -> dict:
+async def build(files: dict, game: str, engine: str, keep: str = '') -> dict:
     """编一遍 ``files`` ({相对路径: 现在在哪}) 拼成的游戏, ``engine`` 是正式引擎目录 (games/ 的上一级)。
 
+    ``keep`` 给了目录的话, 编过之后把编出来的库 (libgame.so 和它要用的引擎的库) 留在那里, 试跑用。
     返回 {status, error, returncode, elapsed_sec, log_tail, used}, used 是编译时读过游戏里的哪些文件。status:
       success  编过了
       failed   代码编不过
@@ -63,7 +64,10 @@ async def build(files: dict, game: str, engine: str) -> dict:
         os.makedirs(store.SANDBOX_DIR, exist_ok=True)
         work = os.path.realpath(tempfile.mkdtemp(dir=store.SANDBOX_DIR))
         try:
-            return await _build(work, files, game, engine)
+            res = await _build(work, files, game, engine)
+            if keep and res['status'] == 'success':
+                await asyncio.to_thread(_keep_libs, os.path.join(work, 'build'), game, keep)
+            return res
         finally:
             await asyncio.to_thread(shutil.rmtree, work, ignore_errors=True)
     except OSError as e:
@@ -73,12 +77,12 @@ async def build(files: dict, game: str, engine: str) -> dict:
 async def _build(work: str, files: dict, game: str, engine: str) -> dict:
     started = time.monotonic()
     await asyncio.to_thread(_lay_out, work, files, game, engine)
-    rc, log = await _run(work, 'cmake', '-G', 'Unix Makefiles', '-S', 'lgtbot', '-B', 'build',
-                         '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CXX_FLAGS=-H -fmax-errors=20',
-                         *(f'-DWITH_{x}=OFF' for x in ('TEST', 'IMAGE', 'CORE', 'TOOLS', 'GLOG')))
+    rc, log = await run(work, 'cmake', '-G', 'Unix Makefiles', '-S', 'lgtbot', '-B', 'build',
+                        '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CXX_FLAGS=-H -fmax-errors=20',
+                        *(f'-DWITH_{x}=OFF' for x in ('TEST', 'IMAGE', 'CORE', 'TOOLS', 'GLOG')))
     if rc == 0:
         # -Otarget: 每个目标的输出攒在一起再印, 并行时两份 -H 清单不会串行
-        rc, log = await _run(work, 'cmake', '--build', 'build', '-j', str(_JOBS), '--target', game, '--', '-Otarget')
+        rc, log = await run(work, 'cmake', '--build', 'build', '-j', str(_JOBS), '--target', game, '--', '-Otarget')
     done = {'returncode': rc, 'elapsed_sec': round(time.monotonic() - started, 1)}
     outside = await asyncio.to_thread(_outside, log, work, engine)      # 要在删沙箱之前: 删了软链接就看不出实际指到哪
     if outside:
@@ -125,7 +129,16 @@ def _lay_out(work: str, files: dict, game: str, engine: str):
             shutil.copyfile(path, dest)
 
 
-async def _run(work: str, *argv: str) -> tuple[int | None, str]:
+def _keep_libs(build: str, game: str, dest: str):
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    libs = [os.path.join(build, n) for n in os.listdir(build) if '.so' in n]
+    for path in (os.path.join(build, 'plugins', game, 'libgame.so'), *libs):
+        if os.path.isfile(path):
+            shutil.move(path, dest)
+
+
+async def run(work: str, *argv: str) -> tuple[int | None, str]:
     """在沙箱目录里跑一条命令, 返回 (退出码, 全部输出)。输出太多时半路停掉, 退出码是 None。"""
     env = {k: os.environ[k] for k in ('PATH', 'CC', 'CXX') if k in os.environ}
     proc = await asyncio.create_subprocess_exec(

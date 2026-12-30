@@ -24,11 +24,12 @@ python tests/run_all.py echo     # 只跑名字含 echo 的套件
 
 | | |
 |---|---|
-| `_env.py` | 引导: stub 掉宿主框架、从测试环境加载、把 store / config 的路径改指沙箱; 另有 `fixture()` / `pkg_from_dir()` / `Checker`, 和 `Rig` —— 跑完整流程的替身环境 (上传、复审、上线都走真代码, 只有 AI、沙箱、LGTBot 接口和收发消息是假的) |
+| `_env.py` | 引导: stub 掉宿主框架、从测试环境加载、把 store / config 的路径改指沙箱; 另有 `fixture()` / `pkg_from_dir()` / `Checker`, 和 `Rig` —— 跑完整流程的替身环境 (上传、复审、上线都走真代码, 只有 AI、沙箱、试跑、LGTBot 接口和收发消息是假的) |
 | `run_all.py` | 查漂移 → 逐个子进程跑 `test_*.py` → 查工作区有没有 `data/` |
 | `test_echo.py` | echo 确定性预扫描 (`review.scan_echo_sends`) |
 | `test_hidden.py` | 隐藏文件预检 (压缩包 + 单文件) |
 | `test_sandbox.py` | 编译沙箱 (2.0.0): 用真的 cmake 与 g++ 编一个很小的替身引擎; 编得过 / 编不过 / 读了外面的文件 / 沙箱自己的问题分得清, 正式引擎目录不动, 编完、出错、被取消都不留目录与进程, 没完没了的停得下来。沙箱只能在 Linux 上跑, 在 Windows 上会到 WSL (Ubuntu, 要有 cmake 与 g++) 里再跑一遍自己, 没有就 SKIP |
+| `test_trial.py` | 试跑 (2.1.0): 进了暂存区才跑、什么都不拦, 跑的时候点的通过或拒绝不会被盖掉, 被打断能接着跑但不会没完没了; 隔离没生效认得出来; 里面交回来的不可信; 崩溃、死循环、回显、查词、挑图整理得对; 面板接口只给这条记录自己的图。脚本那段到 WSL 里跑, `systemd-run` 用没有隔离的替身; 环境变量 `LGTBOT_ENGINE` 指到一份引擎源码时, 再拿自带的 quixo 真编真跑一遍 (旁边的 `build/` 里有 `markdown2image` 就连图一起画), 约一分钟 |
 | `test_pending.py` | 暂存区与人工复审 (2.0.0): 从上传一直走到上线; 不点通过不上线、多选排队逐个编译、只请求一次重启、没编过退回重试、取代与合并、拒绝、force、还在暂存区的删不掉也不过期 |
 | `test_recheck.py` | 人工复审的材料 (2.0.0): 玩家看得到的字 (各种藏法) 与敏感代码挑得全, 更新只列改动, 改动对比, 面板取材料的接口拿不到别的文件 |
 | `test_rollback.py` | 落地与撤回 (1.18.0, 2.0.0 重写): `deploy.prepare` / `land` / `rollback` 恢复成落地之前的样子, 做到一半断过、重复执行、备份不见了、写盘出错都不弄丢旧版本 |

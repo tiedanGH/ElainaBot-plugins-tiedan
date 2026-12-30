@@ -4,7 +4,8 @@
                   └ 编不过: test       └ 拒绝: denied       └ 没编过: 恢复原状, 退回 staged
 
   · 内容在 data/pending/<记录号>/<游戏目录>/, 走到哪一步记在上传记录里 —— 插件重载、机器人重启后接着做;
-  · 活都由一个后台任务 (_work) 挨个干, 同一时间只编译一个: 先上线点了通过的, 再测新来的;
+  · 活都由一个后台任务 (_work) 挨个干, 同一时间只编译一个: 先上线点了通过的, 再测新来的, 最后试跑 (trial.py);
+  · 试跑只给复审的人参考: 进了暂存区才跑, 没跑成也不影响通过或拒绝;
   · 一个人给一个游戏只留一份等复审的: 整包取代更早的; 单文件和更早的那份并在一起 —— 改了几个文件往往是一个
     一个传的, 后传的不能把先传的顶掉;
   · 强制上传 (force) 不用等, 直接排队上线; 没上成也留在暂存区, 可以在面板重试;
@@ -20,7 +21,7 @@ import time
 
 from core.base.logger import PLUGIN, get_logger, report_error
 
-from . import archive, config, deploy, notify, report, review, sandbox, store, tasks
+from . import archive, config, deploy, jail, notify, report, review, sandbox, store, tasks, trial
 from . import compile as compilemod
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -124,6 +125,7 @@ def _supersede(rec: dict) -> bool:
 def start():
     """插件加载时调用: 接着做上次没做完的。"""
     sandbox.clear()
+    jail.clear()
     kick()
 
 
@@ -133,23 +135,27 @@ def kick():
         _worker = tasks.spawn(_work())
 
 
-def _next() -> dict | None:
+def _next() -> tuple | None:
+    """下一件活: (哪个函数, 哪一份)。"""
     recs = store.list_records()[::-1]           # 早的在前
     queued = sorted((r for r in recs if r.get('stage') == 'queued'), key=lambda r: r.get('queued_at') or 0)
-    return queued[0] if queued else next((r for r in recs if r.get('stage') == 'testing'), None)
+    jobs = [(_go_live, r) for r in queued] + [(_test, r) for r in recs if r.get('stage') == 'testing'] + \
+           [(_trial, r) for r in recs if r.get('stage') == 'staged' and (r.get('trial') or {}).get('status') == 'waiting']
+    return jobs[0] if jobs else None
 
 
 async def _work():
     global _working
     while True:
-        rec = _next()
-        if rec is None:
+        job = _next()
+        if job is None:
             if await _ask_restart():
                 continue                        # 请求重启那会儿可能又来了新的
             return
+        do, rec = job
         _working = rec['id']
         try:
-            await (_go_live(rec) if rec['stage'] == 'queued' else _test(rec))
+            await do(rec)
         except Exception as e:  # noqa: BLE001 — 一份出意外不能卡住后面的, 留在暂存区让人看
             report_error(PLUGIN, 'LGTBot自动部署', e, context={'record': rec['id']})
             await _back(rec, f'处理时出现异常: {type(e).__name__}: {e}' + await _restore(rec))
@@ -168,12 +174,21 @@ async def _idle(cfg: dict, need_api: bool = False):
         await asyncio.sleep(_POLL)
 
 
+def engine_dir(target: dict) -> str:
+    """引擎目录就是上传目录 (games/) 的上一级。"""
+    return os.path.dirname(os.path.realpath(target['path']))
+
+
+def _libs(rec: dict) -> str:
+    return os.path.join(store.trial_dir(rec), 'lib')
+
+
 # ---- 沙箱编译 ----
 
 async def _test(rec: dict):
     cfg, target, game = config.all_config(refresh=True), config.upload_target(), store.game_of(rec)
     await _idle(cfg)
-    res = await sandbox.build(tree(rec, target), game, os.path.dirname(os.path.realpath(target['path'])))
+    res = await sandbox.build(tree(rec, target), game, engine_dir(target), _libs(rec) if cfg['trial_enabled'] else '')
     rec.update(test={k: res[k] for k in _TEST_KEYS}, used=res['used'])
     store.append_review_text(rec['id'], '## 编译测试 (沙箱)\n' + _describe_test(res))
     lines = [f'📦 {notify.what(rec)}', f'🆔 记录: {rec["id"]}']
@@ -188,6 +203,8 @@ async def _test(rec: dict):
         store.drop_pending(rec)
     else:
         rec['stage'] = 'staged'
+        if cfg['trial_enabled'] and res['status'] == 'success':
+            rec['trial'] = {'status': 'waiting'}
         store.save_record(rec)
         passed = [what for what, ok in (('初审', rec.get('verdict') == 'pass'), ('编译测试', res['status'] == 'success')) if ok]
         lines.insert(0, f'✅ {"和".join(passed) + "通过，" if passed else ""}已进入暂存区，等待管理员复审')
@@ -207,6 +224,38 @@ def _describe_test(res: dict) -> str:
     if res['log_tail']:
         lines.append('- 编译日志:\n```\n' + res['log_tail'] + '\n```')
     return '\n'.join(lines)
+
+
+# ---- 试跑 ----
+
+async def _trial(rec: dict):
+    rid, tries, target = rec['id'], rec['trial'].get('tries', 0), config.upload_target()
+    if tries >= 2:
+        return _set_trial(rid, {'status': 'error', 'why': '连着两次都没跑完机器人就重启或重载了, 不再自动试; 可以点「重新试跑」'})
+    _set_trial(rid, {'status': 'waiting', 'tries': tries + 1})
+    await _idle(config.all_config(refresh=True))
+    try:
+        files, engine, res = tree(rec, target), engine_dir(target), None
+        if not os.path.isfile(os.path.join(_libs(rec), 'libgame.so')):         # 重新试跑的, 上次编出来的已经删了
+            res = await sandbox.build(files, store.game_of(rec), engine, _libs(rec))
+        if res and res['status'] != 'success':
+            result = {'status': 'error', 'why': f'沙箱没编成: {res["error"]}'}
+        else:
+            result = await trial.run(store.trial_dir(rec), files, store.game_of(rec), engine)
+    except Exception as e:  # noqa: BLE001 — 只是参考, 出什么意外都不能连累这一份
+        report_error(PLUGIN, 'LGTBot自动部署', e, context={'record': rid})
+        result = {'status': 'error', 'why': f'{type(e).__name__}: {e}'}
+    _set_trial(rid, result)
+    text = f'- 开了 {result["played"]} 局, 打完 {result["finished"]} 局' if result['status'] == 'done' else f'- 没试跑成: {result["why"]}'
+    store.append_review_text(rid, f'## 试跑\n{text}' + (f'\n- 发现: {"、".join(result["bad"])}' if result.get('bad') else ''))
+
+
+def _set_trial(rid: str, value: dict):
+    """重新取一次记录再写: 试跑的时候面板上可能已经点了通过或拒绝。"""
+    rec = store.get_record(rid)
+    if rec:
+        rec['trial'] = value
+        store.save_record(rec)
 
 
 # ---- 上线 ----
@@ -391,8 +440,19 @@ def deny(rid: str, reason: str) -> str:
     return ''
 
 
+def retry_trial(rid: str) -> str:
+    """重新试跑。返回错误信息, 空串 = 排上了。"""
+    rec = store.get_record(rid)
+    if not rec or rec.get('stage') != 'staged':
+        return '这一份已经不在等待复审了, 请刷新'
+    if (rec.get('trial') or {}).get('status') != 'waiting':
+        _set_trial(rid, {'status': 'waiting'})
+        kick()
+    return ''
+
+
 _ITEM_KEYS = ('id', 'time', 'stage', 'username', 'user_id', 'filename', 'mode', 'whole', 'files', 'includes', 'size',
-              'file_count', 'is_new', 'forced', 'verdict', 'test', 'compile', 'note')
+              'file_count', 'is_new', 'forced', 'verdict', 'test', 'trial', 'compile', 'note')
 
 
 def overview() -> dict:

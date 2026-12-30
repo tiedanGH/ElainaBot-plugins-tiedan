@@ -39,6 +39,8 @@ DEFAULTS = {
     'review_enabled': True,      # 关闭后不做初审, 只靠沙箱编译与人工复审 (仅用于上游故障应急)
     'review_prompt': '',         # 追加到内置审核标准之后的自定义要求
     'echo_review': True,         # 关闭后整条「用户输入回显」不入提示词, 也不接受 echo 分类
+    # ---- 试跑: 进了暂存区之后在隔离环境里真的打几局, 出的图给复审的人看 ----
+    'trial_enabled': True,
     # ---- 正式编译 (对接 LGTBot_ElainaBot 的编译 API) ----
     'compile_url': '',           # 编译 API 地址, 留空 = 自动指向本机框架端口
     'compile_key': '',           # 编译 API token (LGTBot 面板「引擎编译」页复制)
@@ -75,6 +77,7 @@ _COMMENTS = {
     'review_enabled': '是否启用初审 (关闭后只靠沙箱编译与人工复审)',
     'review_prompt': '追加到内置审核标准之后的自定义要求',
     'echo_review': '是否审查「用户输入回显」(代码把玩家输入拼进发送内容); 关闭后该标准完全不参与审核, 适用于小模型在这条上反复误判时',
+    'trial_enabled': '沙箱编过之后是否试跑 (在断网、没有权限的隔离环境里打几局), 出的图只给后台看; 隔离环境开不了时自动跳过',
     'compile_url': '编译 API 地址, 留空 = 自动指向本机框架端口',
     'compile_key': '编译 API token (LGTBot 面板「引擎编译」页复制)',
     'compile_timeout': '等待编译响应的秒数, 超时自动取消编译',
@@ -98,7 +101,7 @@ _cache: dict | None = None
 _INT_FIELDS = ('max_archive_mb', 'max_uncompressed_mb', 'max_files',
                'text_budget', 'download_timeout', 'compile_timeout', 'at_all_gap_days')
 _BOOL_FIELDS = ('enabled', 'keep_replaced_backup', 'keep_archive', 'review_enabled',
-                'echo_review', 'at_all_enabled')
+                'echo_review', 'trial_enabled', 'at_all_enabled')
 _LIST_FIELDS = ('allowed_groups', 'notify_users', 'required_files')
 # 密钥语义字段: 面板提交空串 = 不修改, null = 清除
 _SECRET_FIELDS = ('compile_key',)

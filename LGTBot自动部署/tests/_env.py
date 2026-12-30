@@ -165,11 +165,11 @@ def no_tasks(tasks):
 
 
 class Rig:
-    """跑真的上传流程 (flow → pending), 外面的世界全换成假的: 下载、AI 审核、沙箱、编译接口、群消息。
+    """跑真的上传流程 (flow → pending), 外面的世界全换成假的: 下载、AI 审核、沙箱、试跑、编译接口、群消息。
 
-    接下来几次的结果往 ``reviews`` / ``tests`` / ``builds`` / ``restarts`` 里放, 用完了就是成功。
-    收集: ``sent`` 群里的每一条消息; ``tested`` [(目录, 编的是什么)]; ``built`` [(目录, 是不是当新游戏编,
-    当时正式目录里是什么)]; ``reasons`` 请求计划重启写的维护原因; ``log`` 以上几件事的先后。
+    接下来几次的结果往 ``reviews`` / ``tests`` / ``trials`` / ``builds`` / ``restarts`` 里放, 用完了就是成功。
+    收集: ``sent`` 群里的每一条消息; ``tested`` [(目录, 编的是什么)]; ``trialed`` 试跑过的目录; ``built`` [(目录,
+    是不是当新游戏编, 当时正式目录里是什么)]; ``reasons`` 请求计划重启写的维护原因; ``log`` 以上几件事的先后。
     """
 
     PASS = {'verdict': 'pass', 'categories': [], 'manual': False, 'model': 'fake', 'error': '', 'http_status': 200,
@@ -179,6 +179,7 @@ class Rig:
               'findings': [{'category': 'compliance', 'target': 'mygame.cc', 'line': 3}]}
     TEST_OK = {'status': 'success', 'error': '', 'returncode': 0, 'elapsed_sec': 1.0, 'log_tail': '', 'used': []}
     TEST_BAD = {**TEST_OK, 'status': 'failed', 'error': '编译失败', 'returncode': 2, 'log_tail': 'games/x/mygame.cc:1:1: error: 坏了'}
+    TRIAL_OK = {'status': 'done', 'why': '', 'elapsed_sec': 9.0, 'bad': [], 'played': 80, 'finished': 80}
     BUILD_OK = {'status': 'success', 'ok': True, 'http_status': 200, 'elapsed_sec': 3.0, 'error': '', 'active_matches': 0}
     BUILD_BAD = {'status': 'failed', 'ok': False, 'http_status': 500, 'returncode': 2, 'error': '编译失败 (退出码 2)',
                  'log_tail': 'mygame.cc:1: error'}
@@ -187,7 +188,7 @@ class Rig:
     RESTART_BAD = {'status': 'failed', 'ok': False, 'http_status': 401, 'error': 'token 缺失或错误'}
 
     def __init__(self, **cfg):
-        names = ('store', 'config', 'deploy', 'flow', 'pending', 'notify', 'tasks', 'sandbox', 'review', 'compile')
+        names = ('store', 'config', 'deploy', 'flow', 'pending', 'notify', 'tasks', 'sandbox', 'trial', 'review', 'compile')
         for name, m in zip(names, boot(*names)):
             setattr(self, name, m)
         self.store.init()
@@ -196,10 +197,10 @@ class Rig:
         os.makedirs(self.games, exist_ok=True)
         self.config.update({'upload_dir': self.games, 'enabled': True, 'allowed_groups': ['g1'], 'required_files': [],
                             'keep_archive': False, 'report_base_url': '', 'review_enabled': True, 'notify_users': ['DEV'], **cfg})
-        self.sent, self.log, self.tested, self.built, self.reasons = [], [], [], [], []
-        self.reviews, self.tests, self.builds, self.restarts = [], [], [], []
+        self.sent, self.log, self.tested, self.trialed, self.built, self.reasons = [], [], [], [], [], []
+        self.reviews, self.tests, self.trials, self.builds, self.restarts = [], [], [], [], []
         self.building = 0                   # 正式环境还要忙几轮
-        self.hold = {}                      # {'review' / 'test' / 'compile': Event}: 走到那一步就停住
+        self.hold = {}                      # {'review' / 'test' / 'trial' / 'compile': Event}: 走到那一步就停住
         self.data = b''
         rig = self
 
@@ -222,10 +223,18 @@ class Rig:
             await reach('review')
             return take(rig.reviews, rig.PASS)
 
-        async def sandbox(files, game, engine):
+        async def sandbox(files, game, engine, keep=''):
             rig.tested.append((game, {k: open(p, encoding='utf-8', errors='replace').read() for k, p in files.items()}))
             await reach('test')
-            return take(rig.tests, rig.TEST_OK)
+            res = take(rig.tests, rig.TEST_OK)
+            if keep and res['status'] == 'success':
+                write(keep, {'libgame.so': 'so'})
+            return res
+
+        async def trial(out, files, game, engine):
+            rig.trialed.append(game)
+            await reach('trial')
+            return take(rig.trials, rig.TRIAL_OK)
 
         async def build(game, cfg, is_new=False):
             rig.built.append((game, is_new, rig.live(game)))
@@ -246,7 +255,7 @@ class Rig:
             rig.sent.append(text)
             return True
 
-        self.flow.quoted.download, self.review.review, self.sandbox.build = download, ai, sandbox
+        self.flow.quoted.download, self.review.review, self.sandbox.build, self.trial.run = download, ai, sandbox, trial
         self.compile.request_compile, self.compile.request_planned_restart = build, restart
         self.compile.probe_status, self.notify.tell, self.pending._POLL = probe, tell, 0
 

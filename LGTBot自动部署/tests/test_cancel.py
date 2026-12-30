@@ -233,7 +233,7 @@ rig.review.review = slow_review
 rig.run(together())
 rig.review.review = real_review
 ck('审核期间不请求', 'restart 之前' in rig.log and rig.log.index('restart 之前') < rig.log.index('restart'), rig.log)
-ck('  审完连编译测试也做完了才请求', rig.log[-3:] == ['test', 'tell', 'restart'] and store.list_records(1)[0]['stage'] == 'staged', rig.log)
+ck('  审完连编译测试和试跑也做完了才请求', rig.log[-4:] == ['test', 'tell', 'trial', 'restart'] and store.list_records(1)[0]['stage'] == 'staged', rig.log)
 
 print('\n[8] 一份出意外不影响后面的')
 a, _ = rig.upload('xa.zip', rig.game('xa'))
