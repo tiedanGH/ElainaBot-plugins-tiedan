@@ -253,7 +253,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
     'description': '/upload 引用群文件上传游戏: 自动初审 + 沙箱编译, 管理员复审通过后编译上线',
-    'version': '2.1.1',
+    'version': '2.1.2',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')

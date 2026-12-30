@@ -63,6 +63,7 @@ textarea{resize:vertical;min-height:80px;line-height:1.65}
 .btn-accent:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
 .btn-soft{background:transparent;border-color:transparent;color:var(--text2)}.btn-soft:hover{background:rgba(0,0,0,.05)}
 .btn-line{background:transparent;border-color:var(--accent);color:var(--accent)}.btn-line:hover{background:var(--accent-soft);border-color:var(--accent)}
+.btn-danger{background:var(--danger);border-color:var(--danger);color:#fff}.btn-danger:hover{background:#e0342b;border-color:#e0342b}
 .btn-sm{padding:5px 10px;font-size:12px;border-radius:8px}
 .btn-link{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;font:inherit;font-size:12px}
 .actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:6px}
@@ -89,6 +90,10 @@ tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--card2)}
 .modal{background:var(--card);border-radius:18px;max-width:900px;margin:0 auto;padding:22px;box-shadow:0 18px 48px rgba(0,0,0,.2)}
 .modal-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .modal-head h3{margin:0;font-size:16px}
+#ask-mask{z-index:50}#ask-mask.show{display:grid;place-items:center}
+#ask-mask .modal{width:100%;max-width:420px}
+#ask-mask h3{margin:0 0 10px;font-size:16px}
+#ask-text{margin-bottom:20px;color:var(--text2);font-size:13px;line-height:1.7;white-space:pre-line;overflow-wrap:anywhere}
 .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;font-size:12px;margin-bottom:16px}
 .kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-all}
 pre.raw{background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:14px;font-size:11.5px;line-height:1.65;max-height:52vh;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0}
@@ -386,6 +391,16 @@ details.part>div{background:var(--card);border-top:1px solid var(--border);borde
     <div id="modal-body"></div>
   </div>
 </div>
+<div class="mask" id="ask-mask">
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text">
+    <h3 id="ask-title"></h3>
+    <div id="ask-text"></div>
+    <div class="actions">
+      <button class="btn" id="ask-no" onclick="answer(false,event)"></button>
+      <button class="btn" id="ask-yes" onclick="answer(true,event)"></button>
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -430,15 +445,32 @@ function switchTab(name){
   if(name==='file')loadFiles();
 }
 
-/* 弹窗。里面有没保存的改动时，点到外面或按 Esc 不会直接关掉 */
+/* 确认框，代替浏览器自带的 confirm：返回点的是不是 yes。可能叠在弹窗上面，所以单独一层 */
+let ANSWER=null;
+function ask(title,text,yes,{no='取消',danger=true}={}){
+  answer(false);
+  $('ask-title').textContent=title;$('ask-text').textContent=text;
+  $('ask-no').textContent=no;$('ask-yes').textContent=yes;
+  $('ask-yes').className='btn '+(danger?'btn-danger':'btn-accent');
+  const back=document.activeElement;
+  $('ask-mask').classList.add('show');$(danger?'ask-no':'ask-yes').focus();
+  return new Promise(done=>{ANSWER=v=>{
+    ANSWER=null;$('ask-mask').classList.remove('show');back?.focus({preventScroll:true});done(v);
+  }});
+}
+/* 双击打开它的按钮时，第二下可能正好落在这里的按钮上，不算 */
+function answer(v,e){if(ANSWER&&!(e?.detail>1))ANSWER(v)}
+
+/* 弹窗。里面有没保存的改动时，点到外面或按 Esc 会先问一句 */
 let DIRTY=false;
 function openModal(title,html){
   $('modal-title').textContent=title;$('modal-body').innerHTML=html;DIRTY=false;
   $('modal-mask').classList.add('show');
 }
-function closeModal(saved){
+async function closeModal(saved){
   if(!$('modal-mask').classList.contains('show'))return;
-  if(DIRTY&&saved!==true&&!confirm('改动尚未保存，确定关闭？'))return;
+  if(saved===true)answer(false);            /* 保存好了，正在问要不要放弃改动的就不用问了 */
+  else if(DIRTY&&!await ask('改动尚未保存','关闭后本次改动将丢失，确定关闭？','关闭'))return;
   DIRTY=false;$('modal-mask').classList.remove('show');
 }
 
@@ -510,7 +542,7 @@ function pickAll(on){PICKED.clear();if(on)PEND.items.forEach(x=>{if(x.stage==='s
 async function approvePend(ids){
   const list=PEND.items.filter(x=>ids.includes(x.id)),fresh=list.filter(x=>x.is_new).length;
   if(!list.length)return toast('所选内容已不在等待复审状态');
-  if(!confirm(`确定通过 ${list.map(x=>'「'+x.title+'」').join('')}？\n\n将逐个编译上线${fresh?`；其中有 ${fresh} 个新游戏，全部完成后统一请求一次计划重启`:'，完成后立即热更新'}。`))return;
+  if(!await ask('复审通过',`确定通过${list.map(x=>'「'+x.title+'」').join('')}？\n将逐个编译上线${fresh?`；其中有 ${fresh} 个新游戏，全部完成后统一请求一次计划重启`:'，完成后立即热更新'}。`,'通过',{danger:false}))return;
   const r=await api('/pending/approve','POST',{ids});
   if(applyPend(r,'操作失败')){toast(`已通过 ${r.count} 个，正在依次上线`);closePend()}
 }
@@ -969,8 +1001,8 @@ async function downloadRecord(id,btn){
    这是让**普通上传者**能重传同一个包的唯一办法，弹窗里要讲清楚。
    （主人自己不必走这条：/upload f 本来就不受查重限制，见 app/flow.py 的 2.5 步。） */
 async function delRecord(id){
-  if(!confirm('确定删除记录 '+id+'？\n\n将一并删除其审核留档与压缩包留档。\n'
-    +'删除后该内容的查重记录随之清除，相同的压缩包可重新上传。'))return;
+  if(!await ask('删除记录','确定删除记录 '+id+'？\n将一并删除其审核留档与压缩包留档。'
+    +'删除后该内容的查重记录随之清除，相同的压缩包可重新上传。','删除'))return;
   const r=await api('/record/delete','POST',{id});
   if(!r.success)return toast(r.error||'删除失败');
   const n=(r.files||[]).length;
@@ -978,7 +1010,7 @@ async function delRecord(id){
   closeModal();loadRecords();
 }
 async function clearRecords(){
-  if(!confirm('确定清空审核记录索引？reviews/ 与 archives/ 中的留档文件仍会保留，可在「数据文件」页单独删除。'))return;
+  if(!await ask('清空记录索引','确定清空审核记录索引？\nreviews/ 与 archives/ 中的留档文件仍会保留，可在「数据文件」页单独删除。','清空'))return;
   const r=await api('/records/clear','POST',{});
   toast(r.success?`已清空 ${r.cleared} 条记录`:'清空失败');
   loadRecords();
@@ -1053,7 +1085,7 @@ async function savePerm(){
   if(applyPerms(await api('/perms/save','POST',body),'保存失败')){closeModal(true);toast('已保存')}
 }
 async function delPerm(folder){
-  if(!confirm('确定删除目录「'+folder+'」的绑定？删除后任何人都无法更新该目录（主人 force 除外）。'))return;
+  if(!await ask('删除绑定','确定删除目录「'+folder+'」的绑定？\n删除后任何人都无法更新该目录（主人 force 除外）。','删除'))return;
   if(applyPerms(await api('/perms/delete','POST',{folder}),'删除失败')){closeModal(true);toast('已删除绑定')}
 }
 
@@ -1061,8 +1093,8 @@ async function delPerm(folder){
 let AT={templates:[],params:[],scopes:{},waiting:[],records:[]};
 /* 确认后立即生效的两个动作 */
 const AT_ACT={
-  cancel:{ask:'确定取消已预约的 @全体？机会将退回，并在上传群内通知预约人。',done:'已取消预约'},
-  open:{ask:'该游戏需待 LGTBot 重启后才能预约，确定提前开放？若游戏尚未加载，@全体 发出后玩家将无法开局。',done:'已开放预约'}};
+  cancel:{ask:f=>ask('取消预约','确定取消「'+f+'」预约的 @全体？\n机会将退回，并在上传群内通知预约人。','取消预约',{no:'返回'}),done:'已取消预约'},
+  open:{ask:f=>ask('提前开放','「'+f+'」需待 LGTBot 重启后才能预约，确定提前开放？\n若游戏尚未加载，@全体 发出后玩家将无法开局。','开放',{danger:false}),done:'已开放预约'}};
 const AT_PILL={booked:['man','预约中'],sent:['ok','已发出'],failed:['no','发送失败'],cancelled:['gray','已取消']};
 async function loadAtAll(){applyAtAll(await api('/at_all'),'读取失败')}
 /* 出错的回复里也带着最新数据（想取消的那条可能刚好发出去了），照样重画 */
@@ -1105,7 +1137,7 @@ function atRow(r){
 }
 async function changeAtAll(folder,act){
   const a=AT_ACT[act];
-  if(!confirm('「'+folder+'」：'+a.ask))return;
+  if(!await a.ask(folder))return;
   const ok=applyAtAll(await api('/at_all/reset','POST',{folder}),'操作失败');
   closeModal(true);
   await loadPerms();
@@ -1189,7 +1221,7 @@ async function saveTpl(btn){
   applyAtAll(r);closeModal(true);toast('模板已保存');
 }
 async function delTpl(name){
-  if(!confirm('确定删除模板「'+name+'」？已预约的不受影响。'))return;
+  if(!await ask('删除模板','确定删除模板「'+name+'」？已预约的不受影响。','删除'))return;
   if(applyAtAll(await api('/at_all/template/delete','POST',{name}),'删除失败'))toast('已删除模板');
 }
 
@@ -1241,12 +1273,15 @@ async function delFile(path,isBackup){
     :/^pending\//.test(path)?('确定删除暂存区中遗留的 '+path.replace(/^pending\//,'')+'？')
     :/^trials\//.test(path)?('确定删除 '+path.replace(/^trials\//,'')+' 的试跑结果与图片？')
     :('确定删除整个备份文件夹 '+path.replace(/^backups\//,'')+'？其中全部文件将一并删除。');
-  if(!confirm(tip))return;
+  if(!await ask(isBackup?'删除文件夹':'删除文件',tip,'删除'))return;
   const r=await api('/file/delete','POST',{path});
   toast(r.success?'已删除':(r.error||'删除失败'));
   loadFiles();
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape')ANSWER?answer(false):closeModal();
+  if(e.key==='Tab'&&ANSWER){e.preventDefault();$(document.activeElement===$('ask-yes')?'ask-no':'ask-yes').focus()}
+});
 $('modal-body').addEventListener('input',()=>{DIRTY=true});
 
 $('provider_id').onchange=()=>{CFG.model='';fillModelOptions()};
