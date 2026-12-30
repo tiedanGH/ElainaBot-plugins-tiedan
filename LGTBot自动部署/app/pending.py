@@ -345,6 +345,9 @@ def _live_text(rec: dict) -> str:
     head = '✅ 复审通过，' if name else '✅ 强制上传完成，'
     if rec['is_new']:
         lines = [f'{head}新游戏{name}已编译，请等待机器人重启']
+        left = rec['compile']['active_matches']         # 发完这条才请求重启, 所以用编译接口报的
+        if left is not None:
+            lines.append(f'🎲 当前剩余对局: {left}' + (' (重启需等待剩余对局结束)' if left else ''))
     else:
         lines = [f'{head}游戏{name}已热更新，重新开局即可生效',
                  '> 💡 游戏规则、描述、成就、倍率等属性的修改需等待 bot 重启后生效']

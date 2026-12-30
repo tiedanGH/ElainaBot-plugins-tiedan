@@ -43,11 +43,13 @@ ck('  沙箱里编的就是这一份', rig.tested[-1] == ('fresh', content(rec))
 ck('  编译测试的结果进留档', '## 编译测试 (沙箱)' in store.get_review_text(rec['id']))
 ck('  还没上线, 不绑目录', store.perm_get('fresh') is None)
 
+rig.builds[:] = [{**rig.BUILD_OK, 'active_matches': 3}]
 sent = rig.approve(rec)
 now = rig.now(rec)
 ck('点通过 → 上线', now['stage'] == 'deployed' and rig.live('fresh') == rig.tested[-1][1] and now['is_new'], now)
 ck('  按新游戏完整编译, 编的时候代码已经在正式目录里', rig.built[-1][:2] == ('fresh', True) and rig.built[-1][2] == rig.live('fresh'))
-ck('  群里: 用户定的那句, @ 上传者', sent == ['✅ 复审通过，新游戏《fresh的名字》已编译，请等待机器人重启\n<@u1>'], sent)
+ck('  群里: 用户定的那句, 还剩几局, @ 上传者', sent == ['✅ 复审通过，新游戏《fresh的名字》已编译，请等待机器人重启\n'
+                                           '🎲 当前剩余对局: 3 (重启需等待剩余对局结束)\n<@u1>'], sent)
 ck('  先发完消息再请求重启 (没有对局时请求完马上就重启)', rig.log[-2:] == ['tell', 'restart'], rig.log)
 ck('  请求一次计划重启, 写上游戏名', rig.reasons == ['新游戏《fresh的名字》'], rig.reasons)
 ck('  目录绑给上传者, 暂存删掉', store.perm_get('fresh')['user_id'] == 'u1' and not content(rec))
@@ -91,9 +93,12 @@ c, _ = rig.upload('nc.zip', rig.game('nc'))
 d, _ = rig.upload('nd.zip', rig.game('nd'))
 rig.log.clear()
 rig.built.clear()
+rig.builds[:] = [rig.BUILD_OK, rig.BUILD_OK, {**rig.BUILD_OK, 'active_matches': None}]
 sent = rig.approve(d, a, b, c)
 ck('四个都上线了, 按上传先后挨个编', stages(a, b, c, d) == ['deployed'] * 4 and [x[0] for x in rig.built] == ['na', 'old', 'nc', 'nd'], rig.built)
 ck('  一次只编一个, 编完一个说一个, 全部做完才请求重启', rig.log == ['compile', 'tell'] * 4 + ['restart'], rig.log)
+ck('  新游戏才写剩余对局: 没有对局就写 0, 接口没给就不写', [[x for x in m.split('\n') if '🎲' in x] for m in sent]
+   == [['🎲 当前剩余对局: 0'], [], [], ['🎲 当前剩余对局: 0']], sent)
 ck('  只请求一次, 写上全部新游戏 (连同前面还没重启的), 不写热更新的',
    rig.reasons == ['新游戏《fresh的名字》《na的名字》《nc的名字》《nd的名字》'], rig.reasons)
 e, _ = rig.upload('rule.md', b'r5', folder='old')
@@ -253,7 +258,7 @@ rig.reasons.clear()
 rig.tested.clear()
 rec, sent = rig.upload('boss.zip', rig.game('boss'), force=True, user='boss')
 ck('不审不测, 直接上线', rec['stage'] == 'deployed' and not rig.tested and rig.live('boss'), rec['stage'])
-ck('  群里不报名字, 提醒没审过', sent[-1] == '✅ 强制上传完成，新游戏已编译，请等待机器人重启\n⚠️ 文件未经内容审核\n<@boss>', sent)
+ck('  群里不报名字, 提醒没审过', sent[-1] == '✅ 强制上传完成，新游戏已编译，请等待机器人重启\n🎲 当前剩余对局: 0\n⚠️ 文件未经内容审核\n<@boss>', sent)
 ck('  不绑目录; 重启原因里不写它的名字', store.perm_get('boss') is None and 'boss' not in rig.reasons[-1] and '等 ' in rig.reasons[-1], rig.reasons)
 rig.builds[:] = [rig.BUILD_BAD]
 rec, sent = rig.upload('boss.zip', rig.game('boss', 'v2'), force=True, user='boss')
