@@ -147,7 +147,7 @@ async def _look(request: web.Request, fn, *args):
         return None
 
 
-_GONE = '这一份已经不在暂存区了, 请刷新'
+_GONE = '该内容已不在暂存区, 请刷新'
 
 
 async def _get_pending_item(request: web.Request):
@@ -179,7 +179,7 @@ async def _approve_pending(request: web.Request):
     """通过, 可以一次通过多个: {ids: [记录号]}。"""
     ids = (await _json(request)).get('ids')
     n = pending.approve({str(x) for x in ids} if isinstance(ids, list) else set())
-    return _pending_ok('' if n else '这些已经不在等待复审了', count=n)
+    return _pending_ok('' if n else '所选内容已不在等待复审状态', count=n)
 
 
 async def _deny_pending(request: web.Request):
@@ -219,7 +219,7 @@ async def _check_trial(request: web.Request):
     """试一下隔离环境、驱动、出图行不行。"""
     path = config.upload_target()['path']
     if not path:
-        return web.json_response({'success': False, 'error': '还没填 lgtbot 上传目录'})
+        return web.json_response({'success': False, 'error': '尚未填写 lgtbot 上传目录'})
     return web.json_response({'success': True, 'rows': await trial.probe(pending.engine_dir(config.upload_target()))})
 
 
@@ -244,7 +244,7 @@ async def _get_records(request: web.Request):
     stats = {
         'total': len(records),
         'passed': sum(1 for r in records if r.get('stage') == 'deployed'),
-        'forced': sum(1 for r in records if r.get('forced')),
+        'forced': sum(1 for r in records if r.get('forced') and r.get('stage') == 'deployed'),
         'rejected': sum(1 for r in records
                         if r.get('verdict') == 'reject' and not _manual(r)),
         'manual': sum(1 for r in records if _manual(r)),

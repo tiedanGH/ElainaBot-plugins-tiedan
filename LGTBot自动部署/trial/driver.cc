@@ -82,7 +82,7 @@ static bool Load(const std::string& path)
         {
             fn = reinterpret_cast<std::decay_t<decltype(fn)>>(dlsym(lib, name));
             if (!fn) {
-                rec.Event({"problem", "load", std::string("没有导出 ") + name});
+                rec.Event({"problem", "load", std::string("未导出 ") + name});
             }
             return fn != nullptr;
         };
@@ -195,7 +195,7 @@ class Game
     void Close()
     {
         if (IsOver()) {
-            std::string s = "== 打到终局, 得分";
+            std::string s = "== 对局结束, 得分";
             for (uint32_t i = 0; i < n_; ++i) {
                 s += " " + NameOf(i, users_) + ":" + std::to_string(stage_->PlayerScore(PlayerID{i}));
                 for (const char* const* a = stage_->VerdictateAchievements(PlayerID{i}); a && *a; ++a) {
@@ -224,7 +224,7 @@ class Game
                 continue;
             }
             if (++acts > 20000) {
-                rec.Event({"problem", "loop", "电脑玩家行动了 20000 次还没轮到真人, 也没有结束", rec.LastCommand()});
+                rec.Event({"problem", "loop", "电脑玩家已行动 20000 次, 仍未轮到真人且对局未结束", rec.LastCommand()});
                 stuck_ = true;
                 return;
             }
@@ -928,7 +928,7 @@ static bool RunMatches(const Args& args)
 static void OnCrash(const int sig)
 {
     std::signal(sig, SIG_DFL);
-    rec.Event({"problem", "crash", sig == SIGABRT ? "断言失败或没接住的异常" : sig == SIGSEGV ? "非法内存访问" : "信号 " + std::to_string(sig), rec.LastCommand()});
+    rec.Event({"problem", "crash", sig == SIGABRT ? "断言失败或未捕获的异常" : sig == SIGSEGV ? "非法内存访问" : "信号 " + std::to_string(sig), rec.LastCommand()});
     rec.Finish();
     _exit(5);
 }
@@ -959,7 +959,7 @@ int main(int argc, char** argv)
         } else if (const auto it = setters.find(a); it != setters.end() && i + 1 < argc) {
             it->second(argv[++i]);
         } else {
-            std::cerr << "不认识的参数 " << a << std::endl;
+            std::cerr << "未知参数 " << a << std::endl;
             return 2;
         }
     }

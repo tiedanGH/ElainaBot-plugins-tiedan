@@ -97,7 +97,7 @@ def url_error(cfg: dict) -> str:
     parts = urlsplit(url)
     if parts.scheme.lower() not in ('http', 'https') or not parts.netloc:
         return (f'编译 API 地址 {url[:80]} 不是完整的 URL '
-                '(需要 http:// 或 https:// 加主机名)。请在面板的编译接口设置里改成完整地址')
+                '(需要 http:// 或 https:// 加主机名)。请在面板的编译接口设置中改为完整地址')
     return ''
 
 
@@ -158,7 +158,7 @@ async def probe_status(cfg: dict) -> dict:
                 data = json.loads(text)
             except json.JSONDecodeError:
                 return {'ok': False, 'http_status': resp.status, 'data': {},
-                        'error': f'返回的不是 JSON (HTTP {resp.status}): {text[:200]}'}
+                        'error': f'返回内容不是 JSON (HTTP {resp.status}): {text[:200]}'}
             if resp.status != 200:
                 return {'ok': False, 'http_status': resp.status, 'data': data,
                         'error': str(data.get('error') or f'HTTP {resp.status}')}

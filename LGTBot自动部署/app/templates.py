@@ -25,10 +25,10 @@ PARAMS = (
     ('desc', '一句话简介', '在棋盘上轮流落子，先连通两侧的人获胜'),
     ('author', '开发者', '小明'),
     ('folder', '目录名', 'example_chess'),
-    ('user_id', '预约人的 openid，写 <@{user_id}> 会 @ 到本人', 'OPENID'),
+    ('user_id', '预约人的 openid，写作 <@{user_id}> 可 @ 本人', 'OPENID'),
 )
 # 老游戏也有一次机会, 不能对它们说「新游戏上线」, 所以模板能限定给谁用
-SCOPES = {'all': '全部游戏', 'new': '仅新游戏', 'old': '仅老游戏'}
+SCOPES = {'all': '全部游戏', 'new': '仅新游戏', 'old': '仅已有游戏'}
 
 _BUTTONS = [[{'text': '🎮 开始游戏', 'data': '/新游戏 {game}', 'style': 4},
              {'text': '📖 查看规则', 'data': '/规则 {game}', 'type': 1, 'style': 1}]]
@@ -61,11 +61,11 @@ def save(orig: str, name: str, scope: str, content: str, buttons: str) -> str:
     data, orig = load(), str(orig or '')
     name = ' '.join(str(name or '').split())
     if not name or len(name) > _NAME_MAX:
-        return f'模板名要填, 且不超过 {_NAME_MAX} 个字'
+        return f'模板名不能为空, 且不超过 {_NAME_MAX} 个字'
     if orig and orig not in data:
-        return '这个模板已经不在了, 请刷新'
+        return '该模板已不存在, 请刷新'
     if name != orig and name in data:
-        return '已经有同名的模板'
+        return '已存在同名模板'
     tpl, err = parse(scope, content, buttons)
     if err:
         return err
@@ -77,7 +77,7 @@ def save(orig: str, name: str, scope: str, content: str, buttons: str) -> str:
 def delete(name: str) -> str:
     data = load()
     if data.pop(str(name or ''), None) is None:
-        return '这个模板已经不在了, 请刷新'
+        return '该模板已不存在, 请刷新'
     store.save_templates(data)
     return ''
 
@@ -88,15 +88,15 @@ def parse(scope: str, content: str, buttons: str) -> tuple[dict, str]:
     """面板填的 → ({scope, content, buttons}, 错误)。``buttons`` 是主框架那种写法的文本, 空 = 不带按钮。"""
     content = str(content or '').replace('\r\n', '\n').strip()
     if scope not in SCOPES:
-        return {}, '适用范围不对'
+        return {}, '适用范围无效'
     if not content or len(content) > _CONTENT_MAX:
-        return {}, f'内容要填, 且不超过 {_CONTENT_MAX} 个字'
+        return {}, f'内容不能为空, 且不超过 {_CONTENT_MAX} 个字'
     try:
         rows = yaml.safe_load(str(buttons or '')) or []
     except yaml.YAMLError as e:
         mark = getattr(e, 'problem_mark', None)
-        return {}, (f'按钮{f"第 {mark.line + 1} 行" if mark else ""}写法有误, '
-                    '检查括号和逗号是否成对; 带 {参数} 或冒号的文字要加引号')
+        return {}, (f'按钮{f"第 {mark.line + 1} 行" if mark else ""}格式有误, '
+                    '请检查括号与逗号; 含 {参数} 或冒号的文字须加引号')
     err = _rows_error(rows)
     if err:
         return {}, err
@@ -104,13 +104,13 @@ def parse(scope: str, content: str, buttons: str) -> tuple[dict, str]:
     known = {p[0] for p in PARAMS}
     bad = next((k for t in texts for k in _PARAM_RE.findall(t) if k not in known), '')
     if bad:
-        return {}, '没有 {%s} 这个参数, 可用的有 %s' % (bad, ' '.join('{%s}' % p[0] for p in PARAMS))
+        return {}, '参数 {%s} 不存在, 可用参数: %s' % (bad, ' '.join('{%s}' % p[0] for p in PARAMS))
     return {'scope': scope, 'content': content, 'buttons': rows}, ''
 
 
 def _rows_error(rows) -> str:
     if not isinstance(rows, list) or not all(isinstance(r, list) and r for r in rows):
-        return '按钮要写成 [[{...}, {...}], [{...}]]: 外层每个 [] 是一行, 里面每个 {} 是一个按钮'
+        return '按钮格式应为 [[{...}, {...}], [{...}]]: 外层每个 [] 为一行, 内层每个 {} 为一个按钮'
     if len(rows) > 5 or any(len(r) > 5 for r in rows):
         return '按钮最多 5 行, 每行最多 5 个'
     for i, row in enumerate(rows, 1):
@@ -123,22 +123,22 @@ def _rows_error(rows) -> str:
 
 def _button_error(b) -> str:
     if not isinstance(b, dict):
-        return '应写成 {text: "...", data: "..."}'
+        return '应写为 {text: "...", data: "..."}'
     extra = next((k for k in b if k not in _BUTTON_KEYS), None)
     if extra is not None:
-        return f'不支持 {extra} 这一项'
+        return f'不支持字段 {extra}'
     if not isinstance(b.get('text'), str) or not b['text'].strip():
-        return '没有文字 (text)'
+        return '缺少文字 (text)'
     if 'link' in b:
         if not re.match(r'https?://', str(b['link'])):
-            return '的 link 要以 http:// 或 https:// 开头'
+            return '的 link 须以 http:// 或 https:// 开头'
     elif 'data' in b and not str(b['data'] or '').strip():
-        return '的 data 是空的'
+        return '的 data 为空'
     # 比字面而不比值: yaml 的 true 在 Python 里等于 1, 发给 QQ 却不是数字
     if repr(b.get('type', 2)) not in ('1', '2'):
-        return '的 type 只能是 1 (点了直接执行) 或 2 (填进输入框)'
+        return '的 type 仅可为 1 (点击后直接执行) 或 2 (填入输入框)'
     if repr(b.get('style', 1)) not in ('0', '1', '2', '3', '4'):
-        return '的 style 只能是 0 到 4'
+        return '的 style 仅可为 0 到 4'
     return ''
 
 
@@ -203,7 +203,7 @@ def preview(tpl: dict) -> dict:
     kb = keyboard(tpl, values)
 
     def kind(act):
-        return {0: '打开链接', 1: '点了直接执行'}.get(act['type']) or ('直接发送' if act.get('enter') else '填进输入框')
+        return {0: '打开链接', 1: '点击后直接执行'}.get(act['type']) or ('直接发送' if act.get('enter') else '填入输入框')
 
     return {'content': render(tpl, values),
             'buttons': [[{'text': b['render_data']['label'], 'data': b['action']['data'], 'kind': kind(b['action'])}

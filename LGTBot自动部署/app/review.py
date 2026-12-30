@@ -1495,7 +1495,7 @@ def reject_build(pkg: dict, hits: list) -> dict:
     findings = [{**h, 'target': _TARGET_BAD.sub('', h['target'])[:100]} for h in hits]
     return {**_blank(pkg, ('build',)), 'categories': ['build'], 'manual': False, 'findings': findings,
             'summary': f'编译前检查命中 {len(hits)} 处, 未送审即判不通过',
-            'raw': '\n'.join(['编译前检查没过, 已就地判定不通过, **未将内容送往审核模型**。', '']
+            'raw': '\n'.join(['编译前检查未通过, 已就地判定不通过, **未将内容送往审核模型**。', '']
                              + [f'- {f["target"]}:{f["line"]} {f["reason"]}' for f in findings])}
 
 

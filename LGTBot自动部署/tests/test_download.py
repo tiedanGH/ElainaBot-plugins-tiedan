@@ -47,7 +47,7 @@ ck('archive → archives/<记录号>_原名', not err and os.path.basename(full)
 print('\n[2] 拿不到的情形')
 rid2 = '20260928-120001-bbbb'
 add(rid2, review_file=store.save_review_text(rid2, 'x'))
-ck('没开留档的记录 → 说清楚没有压缩包', '没有压缩包留档' in store.download_path(rid2, 'archive')[1])
+ck('没开留档的记录 → 说清楚没有压缩包', '无压缩包留档' in store.download_path(rid2, 'archive')[1])
 ck('记录不存在', store.download_path('20990101-000000-zzzz', 'md')[1] == '记录不存在')
 ck('未知类型', store.download_path(rid, 'config')[1] == '未知的下载类型')
 rid3 = '20260928-120002-cccc'
@@ -81,7 +81,7 @@ ck('  attachment + no-store', cd.startswith('attachment;')
    and resp.headers.get('Cache-Control') == 'no-store')
 resp = call(id=rid2, kind='archive')
 body = json.loads(resp.text)                     # json_response 默认把中文转成 \uXXXX
-ck('拿不到 → 404 + JSON 错误', resp.status == 404 and '没有压缩包留档' in body.get('error', ''),
+ck('拿不到 → 404 + JSON 错误', resp.status == 404 and '无压缩包留档' in body.get('error', ''),
    (resp.status, body))
 
 ck.done()

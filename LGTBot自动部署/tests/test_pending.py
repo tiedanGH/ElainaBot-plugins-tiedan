@@ -124,15 +124,15 @@ ck('  报告页有编译日志', 'games/x/mygame.cc:1:1: error: 坏了' in page 
 rec, sent = rig.upload('bad.zip', rig.game('bad'))
 ck('  原样重传 → 拦', rec['stage'] == 'duplicate' and '编译测试未通过' in sent[-1], sent)
 SECRET = '/home/某人/配置.yaml'
-rig.tests[:] = [{**rig.TEST_OK, 'status': 'outside', 'error': f'编译时读了游戏和引擎以外的文件: {SECRET}'}]
+rig.tests[:] = [{**rig.TEST_OK, 'status': 'outside', 'error': f'编译时读取了游戏和引擎以外的文件: {SECRET}'}]
 rec, sent = rig.upload('peek.zip', rig.game('peek'))
 page = open(os.path.join(store.DATA_DIR, rec['report_file']), encoding='utf-8').read()
 ck('读了外面的文件 → 拒收, 编得过也不行', rec['stage'] == 'test' and '读取了游戏和引擎以外的文件' in sent[-1], (rec, sent))
 ck('  读的是哪个文件只进后台, 群里和报告页都不说', SECRET not in page + ''.join(sent) and SECRET in store.get_review_text(rec['id']))
-rig.tests[:] = [{**rig.TEST_OK, 'status': 'error', 'error': '超过 10 分钟没编完'}]
+rig.tests[:] = [{**rig.TEST_OK, 'status': 'error', 'error': '编译超过 10 分钟仍未完成'}]
 rec, sent = rig.upload('slow.zip', rig.game('slow'))
 ck('沙箱自己的问题 → 照进暂存区, 群里不说编译测试过了', rec['stage'] == 'staged' and sent[-1].startswith('✅ 初审通过，已进入暂存区'), sent)
-ck('  面板上看得到原因', next(x for x in pending.overview()['items'] if x['id'] == rec['id'])['test']['error'] == '超过 10 分钟没编完')
+ck('  面板上看得到原因', next(x for x in pending.overview()['items'] if x['id'] == rec['id'])['test']['error'] == '编译超过 10 分钟仍未完成')
 config.update({'review_enabled': False})
 rec, sent = rig.upload('noai.zip', rig.game('noai'))
 ck('关了 AI 审核 → 一样要编译测试和人工复审', rec['stage'] == 'staged' and rec['verdict'] == 'skip'
@@ -183,7 +183,7 @@ r2, sent = rig.upload('b.h', b'b2', folder='multi')
 ck('单文件分两次传 → 并在一起, 先传的没丢', stages(r1, r2) == ['merged', 'staged'] and content(r2) == {'a.h': 'a2', 'b.h': 'b2'}
    and r2['includes'] == [r1['id']], (stages(r1, r2), content(r2)))
 ck('  第一份标明并去哪了, 暂存删掉', rig.now(r1)['into'] == r2['id'] and not content(r1))
-ck('  群里说一声', '之前等待复审的那份已合并进来' in sent[-1], sent[-1])
+ck('  群里说一声', '此前等待复审的内容已并入本次上传' in sent[-1], sent[-1])
 ck('  编译测试编的是两处改动合起来的样子', rig.tested[-1][1] == {'mygame.cc': 'v1', 'a.h': 'a2', 'b.h': 'b2'}, rig.tested[-1])
 r3, _ = rig.upload('a.h', b'a3', folder='multi')
 ck('  同一个文件再传 → 用新的', content(r3) == {'a.h': 'a3', 'b.h': 'b2'} and r3['includes'] == [r1['id'], r2['id']], content(r3))
@@ -194,7 +194,7 @@ sent = rig.approve(r3)
 ck('  通过 → 两个文件一起上线', rig.live('multi') == {'mygame.cc': 'v1', 'a.h': 'a3', 'b.h': 'b2'} and len(sent) == 1, rig.live('multi'))
 r5, _ = rig.upload('a.h', b'a4', folder='multi')
 r6, sent = rig.upload('multi.zip', rig.game('multi', 'p1'))
-ck('整包取代等着的单文件', stages(r5, r6) == ['merged', 'staged'] and not r6['includes'] and '已被这次取代' in sent[-1], (stages(r5, r6), sent[-1]))
+ck('整包取代等着的单文件', stages(r5, r6) == ['merged', 'staged'] and not r6['includes'] and '已被本次上传取代' in sent[-1], (stages(r5, r6), sent[-1]))
 r7, _ = rig.upload('b.h', b'b9', folder='multi')
 ck('整包后面再补单文件 → 并进整包里', stages(r6, r7) == ['merged', 'staged'] and r7['whole']
    and sorted(content(r7)) == ['b.h', 'mygame.cc', 'rule.md'], content(r7))
@@ -215,7 +215,7 @@ ck('拒绝 → 删掉暂存, 不上线', out == '' and now['stage'] == 'denied' 
 ck('  群里说原因, @ 上传者, 不带游戏名', len(rig.sent) == start + 1 and rig.sent[-1].startswith('❌ 复审未通过')
    and '❗ 原因: 规则里有一段不合适' in rig.sent[-1] and '<@u1> 请修改后重新上传' in rig.sent[-1] and 'nope' not in rig.sent[-1], rig.sent[start:])
 ck('  留档记上', '未通过: 规则里有一段不合适' in store.get_review_text(rec['id']))
-ck('  处理过的不能再处理', '已经不在等待复审' in rig.deny(rec) and pending.approve({rec['id']}) == 0)
+ck('  处理过的不能再处理', '已不在等待复审' in rig.deny(rec) and pending.approve({rec['id']}) == 0)
 again, sent = rig.upload('nope.zip', rig.game('nope'))
 ck('  原样重传 → 拦, 说明是复审没过', again['stage'] == 'duplicate' and '复审未通过' in sent[-1], sent)
 again, _ = rig.upload('nope.zip', rig.game('nope', 'v2'))
@@ -238,7 +238,7 @@ ck('别人传同名的新游戏 → 拒收, 不报名字', not ran and '目录�
 ck('  本人再传 → 放行', handle('nope.zip')[1] and handle('rule.md', 'nope')[1])
 ck('  主人 force 不受限', handle('nope.zip', user='boss', force=True)[1])
 said, ran = handle('rule.md', '没有这个目录')
-ck('单文件指定的目录不存在 → 下载之前就拒收', not ran and '不存在这个文件夹' in said[0], said)
+ck('单文件指定的目录不存在 → 下载之前就拒收', not ran and '不存在该文件夹' in said[0], said)
 rig.deny(again)
 ck('拒绝之后名字放出来', handle('nope.zip', user='u2')[1])
 rec, _ = rig.upload('rule.md', b'x', folder='fresh')
@@ -258,7 +258,7 @@ ck('  不绑目录; 重启原因里不写它的名字', store.perm_get('boss') i
 rig.builds[:] = [rig.BUILD_BAD]
 rec, sent = rig.upload('boss.zip', rig.game('boss', 'v2'), force=True, user='boss')
 ck('没编过 → 恢复原状, 留在暂存区, 群里回一句', rec['stage'] == 'staged' and 'v1' in rig.live('boss')['mygame.cc']
-   and sent[-1].startswith('❌ 强制上传没能上线') and 'boss.zip' not in sent[-1], sent)
+   and sent[-1].startswith('❌ 强制上传未能上线') and 'boss.zip' not in sent[-1], sent)
 other, _ = rig.upload('rule.md', b'z', folder='boss')
 ck('  别人的单文件更新不和它并在一起', content(other) == {'rule.md': 'z'} and stages(rec) == ['staged'], (content(other), stages(rec)))
 rec2, _ = rig.upload('boss.zip', rig.game('boss', 'v3'), force=True, user='boss')

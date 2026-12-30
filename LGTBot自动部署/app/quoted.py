@@ -230,7 +230,7 @@ async def is_own(event, ref: dict) -> bool | None:
     try:
         senders = await asyncio.to_thread(_logged_senders, event, ref)
     except Exception as e:  # noqa: BLE001 — 查不了日志就只看索引
-        log.warning(f'查消息日志失败, 认不出文件是谁发的: {type(e).__name__}: {e}')
+        log.warning(f'查询消息日志失败, 未能识别文件发送人: {type(e).__name__}: {e}')
         senders = set()
     return event.user_id in senders if senders else same
 

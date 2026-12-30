@@ -178,7 +178,7 @@ ck('  群里点明是哪一类、在哪', '❌ 审核未通过' in last and '未
 ck('  不带上传者起的文件名、路径与游戏名', not any(w in m for m in sent for w in ('evil', '想看的', 'passwd', '坏游戏')), sent)
 ck('  @ 部署人员看一眼, 附报告链接', '<@DEV>' in last and 'https://example.com/r/' in last, last)
 page = io.open(os.path.join(store.DATA_DIR, rec['report_file']), encoding='utf-8').read()
-ck('报告页逐条说明', '想看的.h:2' in page and '只能引用游戏自己的和引擎里的文件' in page
+ck('报告页逐条说明', '想看的.h:2' in page and '仅可引用游戏自身与引擎内的文件' in page
    and 'add_dependencies' in page and '编译前检查' in page, page[-1500:])
 ck('留档写明没有送审', '未将内容送往审核模型' in store.get_review_text(rec['id']))
 rec, sent = rig.upload('evil.zip', EVIL)

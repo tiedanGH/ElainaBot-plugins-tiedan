@@ -40,15 +40,15 @@ _PLAIN_RE = re.compile(r"https?:(?!//www\.w3\.org/)|\w\.(?:com|cn|net|top|xyz|si
 # (说法, 代码里的写法)。都在去掉注释与字符串之后的代码里找
 _RISKY = tuple((what, re.compile(rx)) for what, rx in (
     ('执行程序', r'\b(?:system|_?popen|v?fork|exec[lv]p?e?|execvpe|posix_spawnp?|WinExec|ShellExecute\w*|CreateProcess\w*)\s*\('),
-    ('联网', r'\b(?:socket|getaddrinfo|gethostbyname|inet_\w+|curl_\w+|CURL)\b'),
-    ('读写文件', r'\b(?:[iow]*fstream|w?filebuf|filesystem|f(?:re|d)?open|tmpfile|mkstemp|opendir|scandir|unlink|rmdir|mkdir|chmod|chown'
+    ('网络访问', r'\b(?:socket|getaddrinfo|gethostbyname|inet_\w+|curl_\w+|CURL)\b'),
+    ('文件读写', r'\b(?:[iow]*fstream|w?filebuf|filesystem|f(?:re|d)?open|tmpfile|mkstemp|opendir|scandir|unlink|rmdir|mkdir|chmod|chown'
               r'|mmap|sendfile)\b|(?<![\w.>:])(?:open|creat|remove|rename)\s*\(\s*["\w]'),
     ('进程与系统', r'\b(?:dlopen|dlsym|syscall|ptrace|mprotect|sigaction|setjmp|longjmp|getenv|setenv|putenv|_exit|_Exit|quick_exit|abort'
                r'|sched_\w+|setrlimit)\b|(?<![\w.>])(?:std\s*::\s*)?(?:exit|raise|signal|kill|terminate)\s*\('),
     ('等待与线程', r'\b(?:u|nano)?sleep\s*\(|\bsleep_(?:for|until)\b|\bthis_thread\b|\bpthread_\w+|\bstd\s*::\s*(?:j?thread|async|mutex)\b|\bdetach\s*\('),
-    ('直接改内存', r'\b(?:reinterpret_cast|const_cast|memcpy|memmove|strcpy|strcat|sprintf|gets|alloca)\b'),
-    ('拼出来的名字', r'##|%:%:|\b_Pragma\b|\\u[0-9a-fA-F]{4}'),
-    ('玩家能填任意文字', r'\bAnyArg\b|\bBasicChecker\s*<\s*std\s*::\s*string\b'),
+    ('直接操作内存', r'\b(?:reinterpret_cast|const_cast|memcpy|memmove|strcpy|strcat|sprintf|gets|alloca)\b'),
+    ('拼接的标识符', r'##|%:%:|\b_Pragma\b|\\u[0-9a-fA-F]{4}'),
+    ('接受任意玩家输入', r'\bAnyArg\b|\bBasicChecker\s*<\s*std\s*::\s*string\b'),
 ))
 _INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:<(?:\w+\.h|(?!nlohmann|bits/stdc)\w+/[^>]*)>|"(?:sys|netinet|arpa|linux)/)', re.M)
 
@@ -145,7 +145,7 @@ def _echo(sources: list) -> list:
     scan = review.scan_echo_sends({'texts': [{'path': p, 'content': text} for p, text, _ in sources]})
     known = {p: (text.split('\n'), fresh) for p, text, fresh in sources}
     return [{'path': p, 'line': n, 'what': what, 'code': known[p][0][n - 1].strip()[:300]}
-            for key, what in (('hits', '可能把玩家输入发出去'), ('gated', '校验后把玩家输入发出去'))
+            for key, what in (('hits', '可能发出玩家输入'), ('gated', '校验后发出玩家输入'))
             for p, n in scan[key] if n in known[p][1]]
 
 
@@ -198,7 +198,7 @@ class _Code:
         out = []
         for n, line in enumerate(self.bare.split('\n'), 1):
             out += [(n, what) for what, rx in _RISKY if rx.search(line)]
-        out += [(self._text.count('\n', 0, m.start()) + 1, '少见的头文件') for m in _INCLUDE_RE.finditer(self._text)]
+        out += [(self._text.count('\n', 0, m.start()) + 1, '非常用头文件') for m in _INCLUDE_RE.finditer(self._text)]
         return out
 
 

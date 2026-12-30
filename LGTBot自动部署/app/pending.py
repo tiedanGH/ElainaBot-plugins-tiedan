@@ -209,12 +209,12 @@ async def _test(rec: dict):
         passed = [what for what, ok in (('初审', rec.get('verdict') == 'pass'), ('编译测试', res['status'] == 'success')) if ok]
         lines.insert(0, f'✅ {"和".join(passed) + "通过，" if passed else ""}已进入暂存区，等待管理员复审')
         if _supersede(rec):
-            lines.insert(2, '↪️ 之前等待复审的那份已' + ('合并进来' if rec['includes'] else '被这次取代'))
+            lines.insert(2, '↪️ 此前等待复审的内容已' + ('并入本次上传' if rec['includes'] else '被本次上传取代'))
         lines.append(_at(rec))
     await tasks.finish(notify.tell(rec, '\n'.join(x for x in lines if x)))
 
 
-_TEST_LABELS = {'success': '编过了', 'failed': '编不过', 'outside': '读取了游戏和引擎以外的文件', 'error': '没编译成'}
+_TEST_LABELS = {'success': '编译通过', 'failed': '编译未通过', 'outside': '读取了游戏和引擎以外的文件', 'error': '未完成编译'}
 
 
 def _describe_test(res: dict) -> str:
@@ -231,7 +231,7 @@ def _describe_test(res: dict) -> str:
 async def _trial(rec: dict):
     rid, tries, target = rec['id'], rec['trial'].get('tries', 0), config.upload_target()
     if tries >= 2:
-        return _set_trial(rid, {'status': 'error', 'why': '连着两次都没跑完机器人就重启或重载了, 不再自动试; 可以点「重新试跑」'})
+        return _set_trial(rid, {'status': 'error', 'why': '连续两次试跑均因机器人重启或重载而中断, 已停止自动重试; 可点击「重新试跑」'})
     _set_trial(rid, {'status': 'waiting', 'tries': tries + 1})
     await _idle(config.all_config(refresh=True))
     try:
@@ -239,14 +239,14 @@ async def _trial(rec: dict):
         if not os.path.isfile(os.path.join(_libs(rec), 'libgame.so')):         # 重新试跑的, 上次编出来的已经删了
             res = await sandbox.build(files, store.game_of(rec), engine, _libs(rec))
         if res and res['status'] != 'success':
-            result = {'status': 'error', 'why': f'沙箱没编成: {res["error"]}'}
+            result = {'status': 'error', 'why': f'沙箱编译未成功: {res["error"]}'}
         else:
             result = await trial.run(store.trial_dir(rec), files, store.game_of(rec), engine)
     except Exception as e:  # noqa: BLE001 — 只是参考, 出什么意外都不能连累这一份
         report_error(PLUGIN, 'LGTBot自动部署', e, context={'record': rid})
         result = {'status': 'error', 'why': f'{type(e).__name__}: {e}'}
     _set_trial(rid, result)
-    text = f'- 开了 {result["played"]} 局, 打完 {result["finished"]} 局' if result['status'] == 'done' else f'- 没试跑成: {result["why"]}'
+    text = f'- 共进行 {result["played"]} 局, 完成 {result["finished"]} 局' if result['status'] == 'done' else f'- 试跑未完成: {result["why"]}'
     store.append_review_text(rid, f'## 试跑\n{text}' + (f'\n- 发现: {"、".join(result["bad"])}' if result.get('bad') else ''))
 
 
@@ -266,7 +266,7 @@ async def _go_live(rec: dict):
     if rec.get('undo'):                         # 上次做到一半就断了 (插件重载、机器人重启): 先恢复原状再从头来
         how = await _restore(rec)
         if rec.get('undo'):
-            return await _back(rec, '上次上线没做完' + how)
+            return await _back(rec, '上次上线未完成' + how)
     content = store.pending_dir(rec)
     undo, err = await asyncio.to_thread(deploy.prepare, content, game, bool(rec.get('whole')), target)
     if err:
@@ -276,7 +276,7 @@ async def _go_live(rec: dict):
     try:
         await tasks.finish(asyncio.to_thread(deploy.land, content, undo, target))
     except OSError as e:
-        result = {'status': 'error', 'ok': False, 'error': f'写盘出错: {e}'}
+        result = {'status': 'error', 'ok': False, 'error': f'写入文件出错: {e}'}
     else:
         result = await compilemod.request_compile(game, cfg, is_new=rec['is_new'])
     await tasks.finish(_settle(cfg, rec, result, undo, target))
@@ -321,7 +321,7 @@ async def _settle(cfg: dict, rec: dict, result: dict, undo: dict, target: dict):
                 rec['perm_bound'] = True
             store.at_all_wait_restart(game)     # @全体 宣传要等重启后、游戏真能玩了才开放
         except OSError as e:
-            log.warning(f'「{game}」绑定目录或登记等重启失败: {e}')
+            log.warning(f'「{game}」绑定目录或登记待重启失败: {e}')
     store.save_record(rec)
     store.drop_pending(rec)
     _supersede(rec)
@@ -333,9 +333,9 @@ async def _back(rec: dict, why: str):
     """没上成, 退回暂存区。只在面板提示; 强制上传是主人在群里发起的, 群里也回一句。"""
     rec.update(stage='staged', note=why)
     store.save_record(rec)
-    log.warning(f'{store.game_of(rec)} 没上成 (记录 {rec["id"]}): {why}')
+    log.warning(f'{store.game_of(rec)} 上线未成功 (记录 {rec["id"]}): {why}')
     if rec.get('forced'):
-        await notify.tell(rec, '\n'.join(['❌ 强制上传没能上线, 原因见后台「暂存区」, 可以在那里重试或拒绝',
+        await notify.tell(rec, '\n'.join(['❌ 强制上传未能上线, 原因见后台「暂存区」, 可在该页重试或拒绝',
                                           f'📦 {notify.what(rec)}', f'🆔 记录: {rec["id"]}', _at(rec)]))
 
 
@@ -381,7 +381,7 @@ async def request_restart() -> dict:
     """请求 LGTBot 计划重启 (对局清空后由它自己重启, 这里不跟踪)。面板上请求失败后重试也走这里。"""
     fresh, cfg = _fresh(), config.all_config(refresh=True)
     if not fresh:
-        return {'ok': False, 'error': '没有等重启的新游戏'}
+        return {'ok': False, 'error': '没有待重启的新游戏'}
     res = await compilemod.request_planned_restart(cfg, _restart_reason(fresh))
     for r in fresh:
         r['restart'] = {k: res.get(k) for k in _RESTART_KEYS}
@@ -425,11 +425,11 @@ def deny(rid: str, reason: str) -> str:
     """拒绝: 删掉暂存的内容, 群里告诉上传者原因。返回错误信息, 空串 = 成功。"""
     rec, reason = store.get_record(rid), str(reason or '').strip()[:300]
     if not rec or rec.get('stage') != 'staged':
-        return '这一份已经不在等待复审了, 请刷新'
+        return '该内容已不在等待复审状态, 请刷新'
     if not reason:
-        return '请填写原因, 上传者要看着它改'
+        return '请填写原因, 上传者将据此修改'
     if rec.get('undo'):
-        return '上次上线没能恢复原状, 请先检查服务器, 再点一次通过让它重新恢复'
+        return '上次上线后未能恢复原状, 请先检查服务器, 再次点击「通过」可重新恢复'
     rec.update(stage='denied', reason=reason, denied_at=time.time())
     store.save_record(rec)
     store.drop_pending(rec)
@@ -444,7 +444,7 @@ def retry_trial(rid: str) -> str:
     """重新试跑。返回错误信息, 空串 = 排上了。"""
     rec = store.get_record(rid)
     if not rec or rec.get('stage') != 'staged':
-        return '这一份已经不在等待复审了, 请刷新'
+        return '该内容已不在等待复审状态, 请刷新'
     if (rec.get('trial') or {}).get('status') != 'waiting':
         _set_trial(rid, {'status': 'waiting'})
         kick()

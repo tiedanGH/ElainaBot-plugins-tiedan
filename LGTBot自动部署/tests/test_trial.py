@@ -92,7 +92,7 @@ def linux():
         return asyncio.run(run())
 
     print('\n[7] 脚本跑得起来、停得下来')
-    ck('这台机器没有 systemd → 说清楚, 不硬跑', '不是由 systemd 管的' in real_ready() or os.path.isdir('/run/systemd/system'), real_ready())
+    ck('这台机器没有 systemd → 说清楚, 不硬跑', '不由 systemd 管理' in real_ready() or os.path.isdir('/run/systemd/system'), real_ready())
     got = go('cat "$BOX/a.txt" >一.txt; mkdir -p 子/目录; printf "\\x89\\x00" >子/目录/b.bin; ln -s /etc/passwd link; ls -A >had', **{'a.txt': '给它看的'})
     ck('放进去的看得到, 留下的拿得回来, 链接不要', got == {'一.txt': '给它看的', '子/目录/b.bin': '\ufffd\0', 'had': 'had\nlink\n一.txt\n子\n'}, got)
     args = open(here + '/args', encoding='utf-8').read().split('\n')
@@ -102,9 +102,9 @@ def linux():
        and os.readlink(jail.ROOT + '/lib64') == os.readlink('/lib64'), real)
     ck('  参数里没有 $ 和 %, systemd 会当变量展开', not any(c in ''.join(args) for c in '$%'))
     got = go('sleep 777 & sleep 777', 1)
-    ck('太久 → 停掉, 说清楚', '没跑起来' in str(got) or '没跑完' in str(got), got)
+    ck('太久 → 停掉, 说清楚', '未能启动' in str(got) or '仍未完成' in str(got), got)
     got = go('yes | head -c 90000000 >big')
-    ck('交回来的太多 → 半路停掉', '太多' in str(got), got)
+    ck('交回来的太多 → 半路停掉', '过多' in str(got), got)
     os.environ['FAKE_BROKEN'] = '1'
     got = go('true')
     del os.environ['FAKE_BROKEN']
@@ -154,8 +154,8 @@ def linux():
         return await trial.run(out, files, 'quixo', engine)
     done = asyncio.run(whole())
     res = trial.result({'id': 'r1'})
-    ck('驱动编得过, 打得完', done['status'] == 'done' and done['finished'] > 20 and '没打完' not in done['bad'], done)
-    ck('  消息、图、一局的文字记录都有', res['messages'] > 100 and res['images'] > 50 and '== 打到终局' in res['sample'] and '› 小满' in res['sample'], res['sample'][:300])
+    ck('驱动编得过, 打得完', done['status'] == 'done' and done['finished'] > 20 and '对局未完成' not in done['bad'], done)
+    ck('  消息、图、一局的文字记录都有', res['messages'] > 100 and res['images'] > 50 and '== 对局结束' in res['sample'] and '› 小满' in res['sample'], res['sample'][:300])
     ck('  真人的指令没有整片失败: 大多数局都打完了', done['finished'] > done['played'] * 0.8, done)
     if trial._renderer(engine):
         ck('  挑出来的图都画出来了', len(res['shots']) >= 2 and res['undrawn'] == 0 and res['cover'] > 0.9, (res['shots'], res['undrawn'], res['cover']))
@@ -180,12 +180,12 @@ print('\n[1] 进了暂存区再试跑, 什么都不拦')
 rec, sent = rig.upload('tr.zip', rig.game('tr'))
 ck('沙箱编过了 → 试跑一次, 结果记下来', rig.trialed == ['tr'] and rec['stage'] == 'staged' and rec['trial'] == rig.TRIAL_OK, rec)
 ck('  先告诉上传者进了暂存区, 不等试跑', rig.log[-3:] == ['test', 'tell', 'trial'], rig.log)
-ck('  结果只进留档, 不进群', len(sent) == 2 and '试跑' not in ''.join(sent) and '打完 80 局' in store.get_review_text(rec['id']), sent)
+ck('  结果只进留档, 不进群', len(sent) == 2 and '试跑' not in ''.join(sent) and '完成 80 局' in store.get_review_text(rec['id']), sent)
 rig.trials[:] = [{**rig.TRIAL_OK, 'bad': ['崩溃', '回显']}]
 bad, sent = rig.upload('tb.zip', rig.game('tb'))
 ck('跑出问题 → 照样等复审, 群里不说', bad['stage'] == 'staged' and bad['trial']['bad'] == ['崩溃', '回显'] and len(sent) == 2, sent)
 ck('  照样能通过', '复审通过' in rig.approve(bad)[0] and rig.now(bad)['trial']['bad'])
-for res in ({'status': 'skipped', 'why': '机器人不是用 root 运行的'}, {'status': 'error', 'why': '驱动编不过'}, RuntimeError('没想到的')):
+for res in ({'status': 'skipped', 'why': '机器人未以 root 身份运行'}, {'status': 'error', 'why': '试跑驱动编译失败'}, RuntimeError('没想到的')):
     rig.trials[:] = [res]
     r, sent = rig.upload(f'te{len(rig.trialed)}.zip', rig.game(f'te{len(rig.trialed)}'))
     ck(f'没跑成 ({getattr(res, "args", None) or res["why"]}) → 原因给面板看, 不影响复审', r['stage'] == 'staged' and r['trial']['status'] != 'done' and r['trial']['why']
@@ -235,7 +235,7 @@ rec, _ = rig.upload('it2.zip', rig.game('it2'), stop_at='trial')
 rig.run(rig.resume(), stop_at='trial')
 n = len(rig.trialed)
 rig.run(rig.resume())
-ck('连着两次都被打断 → 不再自动试 (可能就是它把机器人弄挂的)', '连着两次' in rig.now(rec)['trial']['why'] and len(rig.trialed) == n, rig.now(rec)['trial'])
+ck('连着两次都被打断 → 不再自动试 (可能就是它把机器人弄挂的)', '连续两次' in rig.now(rec)['trial']['why'] and len(rig.trialed) == n, rig.now(rec)['trial'])
 
 
 def click(fn, *args):
@@ -254,8 +254,8 @@ ck('点「重新试跑」→ 再跑一遍; 游戏库没了就先重新编', clic
 store._remove(os.path.join(store.trial_dir(rec), 'lib'))
 rig.tests[:] = [rig.TEST_BAD]
 click(pending.retry_trial, rec['id'])
-ck('  重新编的时候没编过 → 说清楚, 还在等复审', '沙箱没编成' in rig.now(rec)['trial']['why'] and rig.now(rec)['stage'] == 'staged', rig.now(rec))
-ck('  已经不在暂存区的不能重新试跑', '已经不在' in click(pending.retry_trial, now['id']) and '已经不在' in click(pending.retry_trial, '没有这个'))
+ck('  重新编的时候没编过 → 说清楚, 还在等复审', '沙箱编译未成功' in rig.now(rec)['trial']['why'] and rig.now(rec)['stage'] == 'staged', rig.now(rec))
+ck('  已经不在暂存区的不能重新试跑', '已不在' in click(pending.retry_trial, now['id']) and '已不在' in click(pending.retry_trial, '没有这个'))
 real, store.list_records = store.list_records, lambda limit=0: [
     {'id': '4', 'stage': 'testing'}, {'id': '3', 'stage': 'queued', 'queued_at': 1}, {'id': '2', 'stage': 'staged', 'trial': {'status': 'done'}},
     {'id': '1', 'stage': 'staged', 'trial': {'status': 'waiting'}}]
@@ -282,12 +282,12 @@ for why, change, want in (
         ('还是 root', {'status': GOOD['status'].replace('65534', '0', 1)}, 'root'),
         ('能提权', {'status': GOOD['status'].replace('NoNewPrivs:\t1', 'NoNewPrivs:\t0')}, '提权'),
         ('没有系统调用过滤', {'status': GOOD['status'].replace('Seccomp:\t2', 'Seccomp:\t0')}, '系统调用'),
-        ('和机器人用同一个网络', {'net': OURS + '\n'}, '没断网'), ('网络没读到', {'net': ''}, '没断网'),
-        ('看得到机器人的文件', {'seen': '/home/x/data\n'}, '/home/x/data'), ('写得进去', {'writable': '/usr\n'}, '/usr'), ('什么都没交回来', {'status': ''}, '没有结果')):
+        ('和机器人用同一个网络', {'net': OURS + '\n'}, '网络未断开'), ('网络没读到', {'net': ''}, '网络未断开'),
+        ('看得到机器人的文件', {'seen': '/home/x/data\n'}, '/home/x/data'), ('写得进去', {'writable': '/usr\n'}, '/usr'), ('什么都没交回来', {'status': ''}, '未返回结果')):
     got = jail._judge({**GOOD, **change}, OURS)
     ck(f'{why} → 不跑', want in got, got)
 if os.name != 'posix':
-    ck('Windows 上 → 说开不了, 不出错', '不是由 systemd 管的' in jail.unavailable())
+    ck('Windows 上 → 说开不了, 不出错', '不由 systemd 管理' in jail.unavailable())
     got = asyncio.run(trial.probe(rig.engine))
     ck('  面板上的检查也这么说', got == [[False, jail.unavailable()]], got)
 
@@ -335,33 +335,33 @@ r = digest({'random-2': WON + '\nmatch\t0', 'computer-2': 'match\t1\ntotal\t9\t9
 ck('局数、消息、图都加起来', (r['played'], r['finished'], r['messages'], r['images']) == (3, 2, 114, 30), r)
 ck('  没问题 → 一个标签都没有', r['bad'] == r['problems'] == r['notes'] == [], r)
 r = digest({'random-2': WON, 'variants': 'problem\tcrash\t非法内存访问\t出牌 3\nvariants\t9\t30',
-            'random-3': 'problem\tcrash\t非法内存访问\t出牌 4\nproblem\tloop\t连发了 4000 条消息还没停\t结束'})
+            'random-3': 'problem\tcrash\t非法内存访问\t出牌 4\nproblem\tloop\t已连续发送 4000 条消息且仍未停止\t结束'})
 ck('崩溃、死循环标出来, 带最后一条指令和是哪种跑法; 一样的只说一次', r['bad'] == ['崩溃', '死循环'] and len(r['problems']) == 2
    and '「出牌 3」, 各种模式' in r['problems'][0] and '4000 条' in r['problems'][1], r['problems'])
-ck('  预设没试完 → 说一句', any('有 30 种' in n and '前 9 种' in n for n in r['notes']), r['notes'])
+ck('  预设没试完 → 说一句', any('共 30 种' in n and '前 9 种' in n for n in r['notes']), r['notes'])
 r = digest({j[0]: 'problem\tload\tundefined symbol: _Z3foov' for j in JOBS})
-ck('游戏库加载不了 → 说清楚, 不再说没打完', r['bad'] == ['游戏加载不了'] and 'undefined symbol' in r['problems'][0], r)
+ck('游戏库加载不了 → 说清楚, 不再说没打完', r['bad'] == ['游戏无法加载'] and 'undefined symbol' in r['problems'][0], r)
 r = digest({'random-2': 'match\t0\ntotal\t1\t1\t1\tx'})
-ck('一局都没打完', r['bad'] == ['没打完'], r['bad'])
+ck('一局都没打完', r['bad'] == ['对局未完成'], r['bad'])
 codes = {**{j[0]: '0' for j in JOBS}, 'random-2': '124', 'random-3': '137', 'random-4': '139', 'leave-6': 'late'}
 r = digest({'computer-2': WON}, **{'exit.tsv': '\n'.join(f'{k}\t{v}' for k, v in codes.items())})
-ck('超时被掐的、没留下原因就没了的、没来得及跑的分得清', r['bad'] == ['崩溃', '卡住'] and '4 人对局' in r['problems'][0] and '2 人对局、3 人对局' in r['problems'][1]
-   and '6 人对局, 中途有人退出' in r['notes'][0], (r['problems'], r['notes']))
+ck('超时被掐的、没留下原因就没了的、没来得及跑的分得清', r['bad'] == ['崩溃', '运行超限'] and '4 人对局' in r['problems'][0] and '2 人对局、3 人对局' in r['problems'][1]
+   and '6 人对局, 中途有玩家退出' in r['notes'][0], (r['problems'], r['notes']))
 r = digest({'mixed-2': 'match\t1\ntotal\t9\t9\t27\t超时'})
-ck('真人一个动作连发太多群消息 → 提一句; 全是电脑的不算', '最多连发 27 条' in r['notes'][0] and not digest({'computer-3': 'match\t1\ntotal\t9\t9\t99\tx'})['notes'], r['notes'])
+ck('真人一个动作连发太多群消息 → 提一句; 全是电脑的不算', '最多触发 27 条' in r['notes'][0] and not digest({'computer-3': 'match\t1\ntotal\t9\t9\t99\tx'})['notes'], r['notes'])
 r = digest({'random-2': WON, 'probe-2': 'echo\t龘\t出牌 龘龘\t群\tcolor:red">没有 <b>龘龘</b> 这张牌 12<td sty\necho\t龘\t出牌 龘\t群\t没有 <b>龘龘</b> 这张牌 7\n'
             'echo\tZqx9\t名字 Zqx9\t私 小满\ta < b Zqx9 > c'})
 ck('回显 → 标出来, 去掉网页标签, 只差数字的算一处', r['bad'] == ['回显'] and [(e['who'], e['text']) for e in r['echo']]
-   == [('群里', '没有 龘龘 这张牌 12'), ('私信', 'a < b Zqx9 > c')] and r['echo'][0]['label'] == '2 人对局, 穿插回显探针', r['echo'])
+   == [('群聊', '没有 龘龘 这张牌 12'), ('私信', 'a < b Zqx9 > c')] and r['echo'][0]['label'] == '2 人对局, 含回显探针', r['echo'])
 r = digest({'random-2': WON}, **{'info/said.txt': '黑桃 A 最大\n小王子出场\n这局 21点', 'random-2/said.txt': '♠A 和 ♥K\n黑桃 K\nJoker 出现了'})
 hits = {k: [w for w, _ in v] for k, v in r['words']}
-ck('查词: 命中的词带着是哪一句, 同一个词只列一次', hits == {'扑克、麻将的花色符号': ['♠', '♥'], '扑克、麻将的字样': ['黑桃', '21点', 'joker']}, r['words'])
-LOG = '== 开局: 真人 2, 电脑 0\n› 小满 群: 出牌\n[群] 没打完的\n== 开局: 真人 2, 电脑 0\n› 阿树 群: 出牌\n[群] 打完的这局\n== 打到终局, 得分 小满:1\n'
+ck('查词: 命中的词带着是哪一句, 同一个词只列一次', hits == {'扑克、麻将花色符号': ['♠', '♥'], '扑克、麻将用语': ['黑桃', '21点', 'joker']}, r['words'])
+LOG = '== 开局: 真人 2, 电脑 0\n› 小满 群: 出牌\n[群] 没打完的\n== 开局: 真人 2, 电脑 0\n› 阿树 群: 出牌\n[群] 打完的这局\n== 对局结束, 得分 小满:1\n'
 r = digest({'random-2': WON}, **{'random-2/log.txt': LOG, 'computer-2/log.txt': LOG.replace('打完的这局', '电脑的')})
 ck('文字记录: 挑打完了的那一局, 有真人的优先', r['sample'].startswith('== 开局') and '打完的这局' in r['sample'] and '没打完的' not in r['sample'], r['sample'])
-long = '== 开局: 真人 1, 电脑 1\n' + ''.join(f'[群] 第 {i} 句\n' for i in range(900)) + '== 打到终局, 得分\n'
+long = '== 开局: 真人 1, 电脑 1\n' + ''.join(f'[群] 第 {i} 句\n' for i in range(900)) + '== 对局结束, 得分\n'
 r = digest({'random-2': WON}, **{'random-2/log.txt': long})
-ck('  太长 → 头尾都留, 中间略过', r['sample'].count('\n') < 400 and '第 5 句' in r['sample'] and '第 899 句\n== 打到终局' in r['sample'] and '略过' in r['sample'],
+ck('  太长 → 头尾都留, 中间略过', r['sample'].count('\n') < 400 and '第 5 句' in r['sample'] and '第 899 句\n== 对局结束' in r['sample'] and '中间省略' in r['sample'],
    r['sample'].count('\n'))
 try:
     trial._digest(output(**{'exit.tsv': 'info\t126'}), JOBS)
@@ -379,7 +379,7 @@ got = output({'info': '\n'.join(rows) + '\ntotal\t1\t2\t0\t', 'random-2': WON + 
               'image\t5\t私\t600\t\nimage\t6\t群\t600\t\nimage\t9\t群\t600\t\n'}, **pages)
 res, html = trial._digest(got, JOBS)
 ck('挑图: 规则排第一, 之后每张都带来新东西, 重复的 (头像、数字不同也算重复) 不要', html == [HTML['1'], HTML['2'], HTML['4']], html)
-ck('  说明写清发到哪、哪种跑法或预设', [(s['who'], s['scene']) for s in res['shots'][:3]] == [('规则', ''), ('群里', '2 人对局'), ('群里回复', '预设 快速')]
+ck('  说明写清发到哪、哪种跑法或预设', [(s['who'], s['scene']) for s in res['shots'][:3]] == [('规则', ''), ('群聊', '2 人对局'), ('群聊回复', '预设 快速')]
    and res['shots'][1]['width'] == 700, res['shots'])
 ck('  看全了多少算得对', 0.9 < res['cover'] < 1, res['cover'])
 many = {f'random-2/html/{i}.html': f'<p>第 {"甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉"[i]} 种界面</p>' for i in range(20)}
@@ -390,7 +390,7 @@ print('\n[6] 存下来、给后台看')
 rec, _ = rig.upload('sv.zip', rig.game('sv'))
 folder = store.trial_dir(rec)
 _env.write(folder, {'09.png': PNG + b'old', 'lib/libgame.so': 'x'})
-trial._save(folder, {'shots': [{'who': '规则', 'scene': '', 'width': 600}, {'who': '群里', 'scene': 'a', 'width': 600}, {'who': '私信', 'scene': 'b', 'width': 600}]},
+trial._save(folder, {'shots': [{'who': '规则', 'scene': '', 'width': 600}, {'who': '群聊', 'scene': 'a', 'width': 600}, {'who': '私信', 'scene': 'b', 'width': 600}]},
             {0: PNG + b'0', 2: PNG + b'2'})
 res = trial.result(rec)
 ck('一张图一个文件; 没画出来的不列, 说有几张', sorted(os.listdir(folder)) == ['01.png', '03.png', 'result.json'] and res['undrawn'] == 1

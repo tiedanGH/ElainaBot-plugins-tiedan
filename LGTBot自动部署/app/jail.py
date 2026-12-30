@@ -60,8 +60,8 @@ def clear():
 def unavailable() -> str:
     """这台机器为什么开不了隔离环境; 空串 = 可以试。"""
     if os.name != 'posix' or not os.path.isdir('/run/systemd/system') or not shutil.which('systemd-run'):
-        return '这台机器不是由 systemd 管的 (Docker 容器、WSL 就是这样)'
-    return '' if os.geteuid() == 0 else '机器人不是用 root 运行的'
+        return '当前系统不由 systemd 管理 (例如 Docker 容器或 WSL)'
+    return '' if os.geteuid() == 0 else '机器人未以 root 身份运行'
 
 
 class Jail:
@@ -99,7 +99,7 @@ class Jail:
             out, err = await asyncio.wait_for(_collect(proc), seconds + 30)
             ended = True
         except asyncio.TimeoutError:
-            raise JailError(f'超过 {seconds} 秒没跑完') from None
+            raise JailError(f'运行超过 {seconds} 秒仍未完成') from None
         finally:
             if not ended:                       # 太久、交回来的太多, 或者被取消了
                 await _stop(unit, proc)
@@ -138,7 +138,7 @@ async def _collect(proc) -> tuple[bytes, str]:
             break
         out += chunk
         if len(out) > _OUT_MAX:
-            raise JailError('试跑输出太多, 半路停掉了')
+            raise JailError('试跑输出过多, 已中途终止')
     err = await proc.stderr.read(4000)
     await proc.wait()
     return bytes(out), err.decode('utf-8', 'replace').strip()
@@ -165,10 +165,10 @@ async def _why(unit: str, code: int, err: str, seconds: int) -> str:
         log = (await p.communicate())[0].decode('utf-8', 'replace').strip()
     detail = '\n'.join(x for x in (err, log) if x)[-1500:]
     if 'Failed with result \'timeout\'' in log:
-        return f'超过 {seconds} 秒没跑完'
+        return f'运行超过 {seconds} 秒仍未完成'
     if 'oom-kill' in log:
-        return '内存超过上限, 被停掉了'
-    return f'隔离环境没跑起来 (退出码 {code})' + (f': {detail}' if detail else '')
+        return '内存超过上限, 已被终止'
+    return f'隔离环境未能启动 (退出码 {code})' + (f': {detail}' if detail else '')
 
 
 def _untar(data: bytes) -> dict:
@@ -191,14 +191,14 @@ def _judge(got: dict, our_net: str) -> str:
     status = dict(line.split(':', 1) for line in got.get('status', '').splitlines() if ':' in line)
     uid = status.get('Uid', '').split()
     if not uid:
-        return '自检没有结果'
+        return '自检未返回结果'
     if '0' in uid:
-        return '里面还是 root'
+        return '仍以 root 身份运行'
     if status.get('NoNewPrivs', '').strip() != '1' or status.get('Seccomp', '').strip() != '2':
-        return '提权或系统调用没限制住'
+        return '提权或系统调用未受限制'
     if got.get('net', '').strip() in ('', our_net):
-        return '没断网'
-    for name, what in (('seen', '看得到不该看到的'), ('writable', '写得进不该写的')):
+        return '网络未断开'
+    for name, what in (('seen', '可访问不应访问的路径'), ('writable', '可写入不应写入的位置')):
         if got.get(name, '').strip():
             return f'{what}: ' + '、'.join(got[name].split('\n')[:3]).strip('、')
     return ''

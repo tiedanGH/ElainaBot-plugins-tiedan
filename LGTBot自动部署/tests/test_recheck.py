@@ -63,12 +63,12 @@ ck('注释没收尾 → 后面的都算注释, 不出错', words('/* "看不见"
 
 print('\n[2] 敏感代码')
 for what, code in (('执行程序', 'system("id");'), ('执行程序', 'auto f = popen(cmd, "r");'), ('执行程序', 'execvp(a, b);'),
-                   ('联网', 'int s = socket(AF_INET, 1, 0);'), ('读写文件', 'std::ofstream out("x");'), ('读写文件', 'fopen("a", "r");'),
-                   ('读写文件', 'std::filesystem::path p;'), ('读写文件', 'remove("a.txt");'), ('进程与系统', 'std::abort();'),
+                   ('网络访问', 'int s = socket(AF_INET, 1, 0);'), ('文件读写', 'std::ofstream out("x");'), ('文件读写', 'fopen("a", "r");'),
+                   ('文件读写', 'std::filesystem::path p;'), ('文件读写', 'remove("a.txt");'), ('进程与系统', 'std::abort();'),
                    ('进程与系统', 'exit(1);'), ('进程与系统', 'getenv("HOME");'), ('等待与线程', 'std::this_thread::sleep_for(1s);'),
-                   ('等待与线程', 'std::thread t(f);'), ('直接改内存', 'reinterpret_cast<int*>(p);'), ('拼出来的名字', '#define J(a, b) a##b'),
-                   ('玩家能填任意文字', 'MakeStageCommand(*this, "x", &F, AnyArg("a"))'), ('少见的头文件', '#include <unistd.h>'),
-                   ('少见的头文件', '#include <sys/socket.h>')):
+                   ('等待与线程', 'std::thread t(f);'), ('直接操作内存', 'reinterpret_cast<int*>(p);'), ('拼接的标识符', '#define J(a, b) a##b'),
+                   ('接受任意玩家输入', 'MakeStageCommand(*this, "x", &F, AnyArg("a"))'), ('非常用头文件', '#include <unistd.h>'),
+                   ('非常用头文件', '#include <sys/socket.h>')):
     got = risky('int a;\n' + code)
     ck(f'{code[:40]} → {what}', (2, what) in got, got)
 for code in ('// system("id")', 'x = "system(1)";', 'v.erase(std::remove(v.begin(), v.end(), 0), v.end());', 'stage.exit(1);', 'Kill(target);',
@@ -145,7 +145,7 @@ ECHO = ('AtomReqErrCode Say_(const uint32_t pid, const bool is_public, MsgSender
 rig.put_live('echo', {'mygame.cc': ECHO.replace('{}', '"收到"').replace('}}', '}'), 'rule.md': 'x\n'})
 rec, _ = rig.upload('mygame.cc', ECHO.replace('{}', 'text').replace('}}', '}').encode(), folder='echo')
 got = [(k['line'], k['what']) for k in look(rec)['risky']]
-ck('改出来的回显 → 点到那一行', (2, '可能把玩家输入发出去') in got and (5, '玩家能填任意文字') not in got, got)
+ck('改出来的回显 → 点到那一行', (2, '可能发出玩家输入') in got and (5, '接受任意玩家输入') not in got, got)
 
 print('\n[5] 改动对比')
 rig.put_live('df', {'mygame.cc': ''.join(f'第{i}行\n' for i in range(1, 41)), 'rule.md': 'x\n', 'old.h': 'o\n'})
@@ -192,8 +192,8 @@ ck('图片: 新的和正式版里的都取得到', image(path='icon.png') == b'\
 for path in ('mygame.cc', '../icon.png', '../../records.jsonl', '/etc/passwd', 'C:/x.png', ''):
     ck(f'  {path!r} → 不给', image(path=path) == 404)
 rig.deny(rec)
-ck('处理过了 → 说已经不在', '已经不在暂存区' in body(call(webapi._get_pending_item, id=rec['id']))['error']
-   and '已经不在暂存区' in body(call(webapi._get_pending_diff, id=rec['id'], path='mygame.cc'))['error'] and image(path='icon.png') == 404)
+ck('处理过了 → 说已经不在', '已不在暂存区' in body(call(webapi._get_pending_item, id=rec['id']))['error']
+   and '已不在暂存区' in body(call(webapi._get_pending_diff, id=rec['id'], path='mygame.cc'))['error'] and image(path='icon.png') == 404)
 ck('记录号不对 → 一样', not body(call(webapi._get_pending_item, id='nosuch'))['success'])
 
 ck.done()

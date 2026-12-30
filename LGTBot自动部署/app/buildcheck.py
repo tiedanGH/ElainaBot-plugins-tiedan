@@ -29,15 +29,15 @@ _CODE_EXTS = ('.cc', '.cpp', '.cxx', '.c', '.h', '.hpp', '.hh', '.hxx', '.inc', 
 # 引擎头文件里 #include 后面写的宏 (utility/extend_enum.h 等), 由游戏给出文件名
 _FILE_MACROS = ('ENUM_FILE', 'OPTION_FILENAME', 'GAME_OPTION_FILENAME', 'GAME_ACHIEVEMENT_FILENAME')
 
-_OUTSIDE = '只能引用游戏自己的和引擎里的文件'
+_OUTSIDE = '仅可引用游戏自身与引擎内的文件'
 _REASONS = {
-    'path': f'{_OUTSIDE}, 不能写绝对路径',
-    'macro': '#include 后面要直接写文件名, 不能用宏',
-    'define': f'引擎会拿这个宏去 #include, 要直接写成带引号的文件名; {_OUTSIDE}',
-    'line': '不能用 #line 改文件名',
-    'asm': '不能写内嵌汇编',
-    'cmake': f'{OPTION_FILE} 只能用 target_link_libraries、add_dependencies 和 if / else / endif, '
-             '而且只能给自己的目标加',
+    'path': f'{_OUTSIDE}, 不可使用绝对路径',
+    'macro': '#include 后须直接写明文件名, 不可使用宏',
+    'define': f'引擎会以此宏进行 #include, 须直接写为带引号的文件名; {_OUTSIDE}',
+    'line': '不可使用 #line 修改文件名',
+    'asm': '不可使用内嵌汇编',
+    'cmake': f'{OPTION_FILE} 仅可使用 target_link_libraries、add_dependencies 和 if / else / endif, '
+             '且仅可用于自身的目标',
 }
 
 _JOIN_RE = re.compile(r'\\[ \t\r\v\f]*\n')                 # 行尾的反斜杠: 与下一行拼成一行

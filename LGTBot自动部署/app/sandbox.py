@@ -57,7 +57,7 @@ async def build(files: dict, game: str, engine: str, keep: str = '') -> dict:
       error    沙箱自己的问题 (超时、内存不够、缺编译器……), 代码好坏不知道
     """
     if os.name != 'posix':
-        return _result('error', '沙箱只能在 Linux 上跑')
+        return _result('error', '沙箱仅支持在 Linux 上运行')
     if not os.path.isfile(os.path.join(engine, 'games', 'CMakeLists.txt')):
         return _result('error', '上传目录的上一级不是 lgtbot 引擎目录')
     try:
@@ -86,18 +86,18 @@ async def _build(work: str, files: dict, game: str, engine: str) -> dict:
     done = {'returncode': rc, 'elapsed_sec': round(time.monotonic() - started, 1)}
     outside = await asyncio.to_thread(_outside, log, work, engine)      # 要在删沙箱之前: 删了软链接就看不出实际指到哪
     if outside:
-        return _result('outside', '编译时读了游戏和引擎以外的文件: ' + '、'.join(outside[:5]), **done)
+        return _result('outside', '编译时读取了游戏和引擎以外的文件: ' + '、'.join(outside[:5]), **done)
     if rc == 0:
         own = os.path.join(work, 'lgtbot', 'games', game) + os.sep
         used = {os.path.normpath(p) for p in _OPENED_RE.findall(log)}
         return _result('success', used=['mygame.cc', *sorted(p[len(own):] for p in used if p.startswith(own))], **done)
     if rc is None:
-        return _result('error', '编译输出太多, 没编完就停掉了', **done)
+        return _result('error', '编译输出过多, 已提前终止', **done)
     done['log_tail'] = _tail(log, work, engine)
     if rc in (124, 137):
-        return _result('error', f'超过 {TIMEOUT // 60} 分钟没编完', **done)
+        return _result('error', f'编译超过 {TIMEOUT // 60} 分钟仍未完成', **done)
     if _SYSTEM_RE.search(log) or not _CODE_RE.search(log):
-        return _result('error', '沙箱没编成 (多半是内存、磁盘或编译环境的问题)', **done)
+        return _result('error', '沙箱环境异常 (可能是内存、磁盘或编译环境的问题)', **done)
     return _result('failed', '编译失败', **done)
 
 

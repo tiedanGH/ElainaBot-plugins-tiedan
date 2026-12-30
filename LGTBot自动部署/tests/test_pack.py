@@ -184,7 +184,7 @@ ck('  发出的就是打好的包', sorted(zipfile.ZipFile(io.BytesIO(data)).nam
 ck('  附带文件数与大小', '共 4 个文件' in content and 'MB' in content, content)
 ck('  先回了一句「正在打包」', said and '正在打包' in said[0], said)
 
-for arg, why, want in ((f'{P}', '目录不存在', '没有这个游戏目录'), ('', '没给参数', '用法'),
+for arg, why, want in ((f'{P}', '目录不存在', '不存在该游戏目录'), ('', '没给参数', '用法'),
                        ('a b', '参数过多', '用法'), (f'{P}..x', '名字不合法', '名称不合法')):
     said, spawned = run(arg)
     ck(f'{why} → 拒绝, 不起任务', not spawned and any(want in m for m in said), said)
@@ -193,7 +193,7 @@ for arg, why, want in ((f'{P}', '目录不存在', '没有这个游戏目录'), 
 game('pk_empty', {})
 os.makedirs(os.path.join(GAMES, 'pk_empty'), exist_ok=True)
 said, _ = run('pk_empty')
-ck('空目录 → 说清楚', any('是空的' in m for m in said), said)
+ck('空目录 → 说清楚', any('目录为空' in m for m in said), said)
 
 saved_max = download.MAX_BYTES
 download.MAX_BYTES = 100_000

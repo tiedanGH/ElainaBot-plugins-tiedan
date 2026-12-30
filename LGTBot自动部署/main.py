@@ -16,7 +16,7 @@
      模型的完整回复只留档到 data/reviews/, 群里只输出结论与未通过分类。
   2. 编译测试 (app/sandbox.py): 在沙箱里编一遍。借用正式引擎的源码 (软链接), games/ 里只放这一个
      游戏, 编译目录每次都是新的, 正式环境的源码与编译缓存都不碰; 只编译不运行。编不过的给上传者一份带
-     编译日志的报告, 到此为止; 沙箱自己出了问题的不拦, 标上「没编译成」交给人看。
+     编译日志的报告, 到此为止; 沙箱自己出了问题的不拦, 标上「编译测试未完成」交给人看。
   3. 暂存区 (app/pending.py): 内容放在 data/pending/, 等管理员在面板「暂存区」页通过或拒绝。初审是 AI 做的,
      难免看走眼, 所以没经过人看的一律不进正式环境。不会过期; 走到哪一步记在上传记录里, 插件重载、机器人
      重启后接着做。一个人给一个游戏只留一份: 整包取代更早的; 单文件和更早的那份并在一起 (改了几个文件往往是
@@ -39,7 +39,7 @@ systemd 管着, 不满足就跳过, 面板「配置」页可以检查环境、�
 游戏的权限 (记成已使用) 或把用过的加回来。绑定的用户从管理员维护的模板 (app/templates.py, 面板
 「@全体」页增删改) 里选一个、填 9:00–22:00 之间的时间, 到点由 LGTBot 发到面板配的那一个群,
 下面带什么按钮由模板定 (默认是「开始游戏」和「查看规则」)。不能选日期: 今天过了就明天, 那天有人
-约了 (或离上一次不够「最少隔几天」) 就往后顺延, 最远 7 天。模板预览画成一张图发 (app/preview.py,
+约了 (或离上一次不够「最小发送间隔」) 就往后顺延, 最远 7 天。模板预览画成一张图发 (app/preview.py,
 要 Pillow 和中文字体, 与 LGTBot 出图用的一样; 缺了就发文字版)。
 不收上传者写的文字: 填进模板的是服务器上 mygame.cc 里的游戏名、简介、开发者原文, 上线前管理员都看过
 (force 是主人本人发起, 也算); 2.0 以前关着审核上传的要先重新过审一次; 简介里带链接、号码的那一行不发
@@ -238,7 +238,7 @@ str(e) 明细与 e.public 群里说法 (archive.ArchiveError); 违规位置只�
 
 配置与记录: 后台侧边栏「LGTBot 自动部署」页 (上传目录 / 审核模型 / 编译密钥 / 报告外链 / 群聊 /
 通知人员 / 暂存区 / 权限管理 / @全体 / 审核记录 / 数据文件浏览)。审核记录每条可一键下载留档: 审核留档 md,
-外加上传原件 (开着「留档原压缩包」时才有); 接口只收记录号、只发记录里登记过的那两份文件。
+外加上传原件 (开着「将原压缩包留档」时才有); 接口只收记录号、只发记录里登记过的那两份文件。
 """
 
 import os
@@ -253,7 +253,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 自动部署',
     'author': '铁蛋',
     'description': '/upload 引用群文件上传游戏: 自动初审 + 沙箱编译, 管理员复审通过后编译上线',
-    'version': '2.1.0',
+    'version': '2.1.1',
 }
 
 log = get_logger(PLUGIN, 'LGTBot自动部署')
@@ -280,7 +280,7 @@ async def cmd_upload_force(event, match):
 
 
 @handler(r'^/?upload(?:\s+([\s\S]+))?$', name='LGTBot部署',
-         desc='/upload [文件夹名] — 引用自己发的群文件上传到 lgtbot (管理员复审通过后上线)',
+         desc='/upload [文件夹名] — 引用自己发送的群文件上传至 lgtbot (管理员复审通过后上线)',
          group_only=True, ignore_at_check=True, priority=5, block=True)
 async def cmd_upload(event, match):
     await flow.handle(event, (match.group(1) or '').strip())
@@ -289,7 +289,7 @@ async def cmd_upload(event, match):
 # 打包下载: 所有人可用。不设 group_only —— 主人私聊 bot 也能用; 其他人只在「生效范围」的
 # 群里生效, 由 download.handle 把关 (与 /upload 一样, 别处静默)
 @handler(r'^/?download(?:\s+([\s\S]+))?$', name='LGTBot打包下载',
-         desc='/download <文件夹名> — 把 lgtbot 下的游戏目录打包成 zip 发回',
+         desc='/download <文件夹名> — 将 lgtbot 下的游戏目录打包为 zip 发送',
          ignore_at_check=True, priority=5, block=True)
 async def cmd_download(event, match):
     await download.handle(event, (match.group(1) or '').strip())
@@ -298,7 +298,7 @@ async def cmd_download(event, match):
 # @全体 宣传: 只有目录绑定的用户能用, 由 announce.handle 把关。
 # 两个简写必须带斜杠: 「宣传 一下这个游戏」「ann」都是群里平常会打的字
 @handler(r'^(?:/?announce|/ann|/宣传)(?:\s+([\s\S]+))?$', name='LGTBot@全体宣传',
-         desc='/announce [文件夹名] — 给自己的游戏预约一次 @全体 宣传 (每个游戏 1 次), 简写 /ann、/宣传',
+         desc='/announce [文件夹名] — 为自己的游戏预约一次 @全体 宣传 (每个游戏 1 次), 简写 /ann、/宣传',
          group_only=True, ignore_at_check=True, priority=5, block=True)
 async def cmd_announce(event, match):
     await announce.handle(event, (match.group(1) or '').strip())

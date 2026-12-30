@@ -58,15 +58,15 @@ _CANCEL_WORDS = ('cancel', '取消')
 
 USAGE = ('📣 @全体 宣传 (每个游戏 1 次)\n'
          '\n'
-         '-> 看自己可预约的游戏\n'
+         '-> 查看自己可预约的游戏\n'
          '/ann\n'
-         '-> 看模板和最近的空位\n'
+         '-> 查看模板和最近可约日期\n'
          '/ann <文件夹名>\n'
          '-> 预约, 时间 9:00 到 22:00\n'
          '/ann <文件夹名> <模板号> <时间>\n'
          '-> 取消预约\n'
          '/ann <文件夹名> 取消')
-_NO_TEMPLATE = '❌ 还没有这个游戏能用的模板, 请联系管理员在后台「@全体」页添加'
+_NO_TEMPLATE = '❌ 暂无该游戏可用的模板, 请联系管理员在后台「@全体」页添加'
 
 _TIME_RE = re.compile(r'(\d{1,2})[:：](\d{2})')
 _MENTION_RE = re.compile(r'<@[^>\s]*>')
@@ -82,19 +82,19 @@ _DESC_MAX, _DEV_MAX = 60, 30
 
 # 接口拒绝时群里的说法; 只有固定文案, 接口返回的原文不进群
 _ERRORS = {
-    'misconfig': 'LGTBot 接口地址配置有误', 'unauthorized': 'LGTBot 接口 token 不对',
+    'misconfig': 'LGTBot 接口地址配置有误', 'unauthorized': 'LGTBot 接口 token 不正确',
     'no_api': 'LGTBot 插件版本过旧, 没有 @全体 接口', 'bad_request': '发送群配置有误',
-    'bad_keyboard': 'LGTBot 不接受模板里的按钮', 'not_admin': '机器人不是发送群的管理员',
-    'group_unknown': '机器人还没有发送群的记录, 群里有人发过消息后才能用',
-    'no_push_permission': '发送群没有开启主动消息权限', 'busy': '发送群有另一条 @全体 正在处理',
+    'bad_keyboard': 'LGTBot 不接受模板中的按钮', 'not_admin': '机器人不是发送群的管理员',
+    'group_unknown': '机器人尚无发送群的记录, 群内有人发送消息后方可使用',
+    'no_push_permission': '发送群未开启主动消息权限', 'busy': '发送群有另一条 @全体 正在处理',
     'bot_unavailable': '机器人当前不可用', 'bot_state_failed': '查询机器人在发送群的状态失败',
-    'timeout': 'LGTBot 接口没有响应', 'network': '连不上 LGTBot 接口',
+    'timeout': 'LGTBot 接口无响应', 'network': '无法连接 LGTBot 接口',
 }
 # 上传者处理不了的, @ 开发者
 _ADMIN_CODES = ('misconfig', 'unauthorized', 'no_api', 'bad_request', 'bad_keyboard', 'group_unknown',
                 'not_admin', 'no_push_permission')
 
-# 同一时间只处理一条预约 / 取消: 「最少隔几天」要先看列表再约, 两条一起来会都以为有空位
+# 同一时间只处理一条预约 / 取消: 「最小发送间隔」要先看列表再约, 两条一起来会都以为有空位
 _busy = False
 
 
@@ -108,7 +108,7 @@ async def handle(event, argline: str) -> bool:
         log.info(f'群 {event.group_id} 未启用或不在允许列表, 忽略 /announce')
         return False
     if not is_open(cfg):
-        await notify.send(event, '❌ @全体 功能还没有开启')
+        await notify.send(event, '❌ @全体 功能尚未开启')
         return False
 
     args = (argline or '').split()
@@ -162,16 +162,16 @@ def _access_error(event, game: str) -> str:
     if target_err:
         return target_err
     if not download.find_game(target, game):
-        return '上传目录下没有这个游戏目录'
+        return '上传目录下不存在该游戏目录'
     owner = store.perm_get(game)
     if owner is None:
-        return '权限不足: 这个游戏目录还没有绑定用户, 请联系管理员在后台「权限管理」页绑定'
+        return '权限不足: 该游戏目录尚未绑定用户, 请联系管理员在后台「权限管理」页绑定'
     if owner.get('user_id') != (event.user_id or ''):
-        return '权限不足: 只有这个游戏目录绑定的用户可以使用'
+        return '权限不足: 仅该游戏目录的绑定用户可以使用'
     return ''
 
 
-_GROUPS = (('', '🔵 还没用过'), ('booked', '🟠 已预约'), ('waiting', '⏳ 等 LGTBot 重启后能约'), ('used', '⚪ 已使用'))
+_GROUPS = (('', '🔵 未使用'), ('booked', '🟠 已预约'), ('waiting', '⏳ 待 LGTBot 重启后可预约'), ('used', '⚪ 已使用'))
 
 
 def _mine(user_id: str) -> str:
@@ -184,7 +184,7 @@ def _mine(user_id: str) -> str:
     mine = [g['folder'] for u in store.perm_users() if u['user_id'] == user_id for g in u['games']
             if download.find_game(target, g['folder'])]
     if not mine:
-        return '❌ 你名下还没有绑定的游戏: 新游戏上传过审后会自动绑定, 老游戏请联系管理员绑定'
+        return '❌ 你名下尚无绑定的游戏: 新游戏上线后自动绑定, 已有游戏请联系管理员绑定'
     found, hidden = {}, 0
     for game in mine:
         if _unreviewed(game, records):      # 目录名也没人看过, 不能进群
@@ -197,8 +197,8 @@ def _mine(user_id: str) -> str:
     lines = ['📣 @全体 使用记录：']
     lines += [f'{label} ({len(found[state])}): ' + '、'.join(found[state]) for state, label in _GROUPS if state in found]
     if hidden:
-        lines.append(f'⚠️ 另有 {hidden} 个最近一次上传时没开审核, 重新 /upload 过审后才能用')
-    return '\n'.join(lines + ['> 💡 看模板和预约: /ann <文件夹名>', '> 全部用法: /ann 帮助'])
+        lines.append(f'⚠️ 另有 {hidden} 个游戏最近一次上传时未开启审核, 重新 /upload 并过审后方可使用')
+    return '\n'.join(lines + ['> 💡 查看模板与预约: /ann <文件夹名>', '> 全部用法: /ann 帮助'])
 
 
 async def _show(event, cfg: dict, game: str) -> str:
@@ -214,18 +214,18 @@ async def _show(event, cfg: dict, game: str) -> str:
         return _NO_TEMPLATE
     head, tail = [note] if note else [], []
     if props['cut']:
-        tail.append('⚠️ mygame.cc 的简介或开发者名里有链接、号码这类内容, 那一行不会发出')
+        tail.append('⚠️ mygame.cc 的简介或开发者名含有链接、号码等内容, 相应的行不会发出')
     res = await _list(cfg, cfg['at_all_group'])
     if res['ok']:
         day = _next_free(_taken(res['data'], cfg['at_all_group']), _gap(cfg), datetime.now())
-        tail.append(f'📅 最近可约: {_day(day)}' if day else f'📅 最近 {_AHEAD_DAYS} 天都约满了, 过两天再来')
+        tail.append(f'📅 最近可约: {_day(day)}' if day else f'📅 最近 {_AHEAD_DAYS} 天均已约满, 请过几天再试')
     tail += [f'💡 预约: /ann {game} <模板号> <时间>, 如 /ann {game} 1 20:00',
              '时间填 9:00 到 22:00, 时间已过排入明天, 已有人预约自动顺延']
 
     raw = _values(props, event.user_id, raw=True)
     cards = [(no, name, _MENTION_RE.sub('@你', templates.render(tpl, raw)), _labels(templates.keyboard(tpl, raw)))
              for no, (name, tpl) in enumerate(options, 1)]
-    img = await asyncio.to_thread(preview.draw, f'《{props["name"]}》的 @全体 模板', '选一个模板号, 再填 9:00–22:00 之间的时间', cards)
+    img = await asyncio.to_thread(preview.draw, f'《{props["name"]}》的 @全体 模板', '请选择模板号, 并填写 9:00–22:00 之间的时间', cards)
     # 图片消息带的文字不按 markdown 解析, 游戏名用原样的
     if img and await _send_image(event, img, '\n'.join([*head, f'📣 《{props["name"]}》有 1 次 @全体 机会, 模板见图', *tail])):
         return ''
@@ -260,9 +260,9 @@ async def _book(event, cfg: dict, game: str, args: list) -> str:
     options = _options(props, event.user_id)
     no = int(args[0]) if re.fullmatch(r'[0-9]{1,2}', args[0]) else 0
     if not 1 <= no <= len(options):
-        return f'❌ 模板号填 1 到 {len(options)}, 发送 /ann <文件夹名> 可以看模板' if options else _NO_TEMPLATE
+        return f'❌ 模板号应为 1 到 {len(options)}, 发送 /ann <文件夹名> 可查看模板' if options else _NO_TEMPLATE
     if hhmm is None:
-        return '❌ 时间填 9:00 到 22:00 之间的, 如 20:00 (不用填日期)'
+        return '❌ 时间应在 9:00 到 22:00 之间, 如 20:00 (无需填写日期)'
     state, text = await _state(cfg, game, props)
     if state != 'free':
         return text
@@ -292,23 +292,23 @@ async def _book(event, cfg: dict, game: str, args: list) -> str:
             log.info(f'📣 {game} 已预约 @全体: {when:%Y-%m-%d %H:%M}, 模板「{name}」')
             lines = [f'✅ 《{props["title"]}》已预约 @全体: {_when(when.timestamp())}', f'📝 模板: {name}']
             if when != slots[0]:
-                lines.insert(1, '↪️ 前面的日子没有空位, 已顺延到这一天')
-            return '\n'.join(lines + [f'> 💡 要改时间先取消: /ann {game} 取消'])
+                lines.insert(1, '↪️ 此前的日期均已约满, 已顺延至当天')
+            return '\n'.join(lines + [f'> 💡 如需更改时间, 请先取消: /ann {game} 取消'])
         if res['code'] == 'at_all_limit':        # 列表里看不出来的: 当天已经立即发过一次
             taken.add(when.date())
         elif res['code'] != 'bad_send_at':       # 刚好卡在那一分钟过去了, 接着试下一天
             return _refused(cfg, '预约失败', res)
-    return f'❌ 最近 {_AHEAD_DAYS} 天都约满了, 过两天再来'
+    return f'❌ 最近 {_AHEAD_DAYS} 天均已约满, 请过几天再试'
 
 
 async def _cancel(event, cfg: dict, game: str, args: list) -> str:
     item = store.at_all_get(game)
     if item.get('state') != 'booked':
-        return '❌ 这个游戏现在没有预约'
+        return '❌ 该游戏当前没有预约'
     when = _when(item.get('send_at'))
     res = await _call(cfg, 'POST', _PATH + '/cancel', {'task_id': item.get('task_id')})
     if res['ok']:
-        _drop(game, item, 'cancelled', '预约的人取消')
+        _drop(game, item, 'cancelled', '预约人取消')
         log.info(f'📣 {game} 已取消 {when} 的 @全体 预约')
         return f'✅ 已取消 {when} 的 @全体, 机会已退回'
     if res['code'] != 'not_found':
@@ -316,10 +316,10 @@ async def _cancel(event, cfg: dict, game: str, args: list) -> str:
     # 预约已经不在了: 发出去了、没发成, 或者管理员先一步取消了
     fate, detail = await _settle(cfg, game, item)
     if fate == 'sent':
-        return f'❌ {when} 的 @全体 已经发出, 不能取消了'
+        return f'❌ {when} 的 @全体 已发出, 无法取消'
     if fate in ('pending', 'unknown'):
-        return '❌ 正在发送, 不能取消了'
-    return f'✅ {when} 的 @全体 没有发出{f" ({detail})" if detail else ""}, 机会已退回'
+        return '❌ 正在发送, 无法取消'
+    return f'✅ {when} 的 @全体 未发出{f" ({detail})" if detail else ""}, 机会已退回'
 
 
 # ==================== 这次机会还在不在 ====================
@@ -332,17 +332,17 @@ async def _state(cfg: dict, game: str, props: dict) -> tuple[str, str]:
         when = _when(item.get('send_at'))
         fate, detail = await _settle(cfg, game, item)
         if fate in ('pending', 'unknown'):
-            return 'booked', (f'📣 {title}的 @全体 约在 {when}\n'
-                              f'> 💡 要改时间先取消: /ann {game} 取消')
+            return 'booked', (f'📣 {title}的 @全体 预约在 {when}\n'
+                              f'> 💡 如需更改时间, 请先取消: /ann {game} 取消')
         if fate != 'sent':
-            why = f'没有发出 ({detail})' if detail else '已被取消'
-            note = f'⚠️ 上次约在 {when} 的{why}, 机会已退回'
+            why = f'未发出 ({detail})' if detail else '已被取消'
+            note = f'⚠️ 上次预约在 {when} 的 @全体 {why}, 机会已退回'
         item = store.at_all_get(game)
     if item.get('state') == 'used':
         day = _used_day(item)
-        return 'used', f'📣 {title}的 @全体 已经{f"在 {day} " if day else ""}用过了, 每个游戏只有 1 次'
+        return 'used', f'📣 {title}的 @全体 已{f"于 {day} " if day else ""}使用, 每个游戏仅限 1 次'
     if _waiting(item):
-        return 'waiting', f'⏳ {title}要等 LGTBot 重启后才能玩, 重启后再来预约'
+        return 'waiting', f'⏳ {title}需待 LGTBot 重启后开放, 请于重启后再预约'
     return 'free', note
 
 
@@ -395,7 +395,7 @@ async def _settle(cfg: dict, game: str, item: dict, tell: bool = False) -> tuple
             store.at_all_set(game, **{**item, 'state': 'used'})
         store.at_all_log_done(str(item.get('task_id') or ''), 'sent')
     elif fate in ('failed', 'cancelled'):
-        if _drop(game, item, fate, detail or '在 LGTBot 那边取消') and tell:
+        if _drop(game, item, fate, detail or '在 LGTBot 侧取消') and tell:
             await _tell_lost(game, item, detail)
     return fate, detail
 
@@ -435,15 +435,15 @@ def _props(game: str) -> tuple[dict, str]:
     再按用在哪里决定转不转义)。``cut`` = 简介或开发者写了, 但因为带链接号码整行没用。
     """
     if _unreviewed(game):
-        return {}, '这个游戏最近一次上传时内容审核是关着的, 请重新 /upload 过审一次再来'
+        return {}, '该游戏最近一次上传时未开启内容审核, 请重新 /upload 并过审后再预约'
     path = download.find_game(config.upload_target(), game)
     src = archive._read_text(os.path.join(path, store.PROPS_FILE), archive._MAX_PROPS_READ) if path else ''
     name = review._parse_prop(src, 'name_').strip()
     # 名字要拼进按钮的指令里, 引擎按空格切参数 —— 带空格或特殊字符的点了也开不了局
     if not name or ' ' in name or name != review._clean_display(name):
-        return {}, '读不到可用的游戏名 (mygame.cc 的 .name_ 没写, 或带有空格等特殊字符)'
+        return {}, '未读取到可用的游戏名 (mygame.cc 的 .name_ 未填写, 或含有空格等特殊字符)'
     if _AD_RE.search(unicodedata.normalize('NFKC', name)):
-        return {}, '游戏名里有链接或号码, 不能用来 @全体'
+        return {}, '游戏名含有链接或号码, 不能用于 @全体'
     raw = [review._parse_prop(src, k) for k in ('description_', 'developer_')]
     desc, dev = _plain(raw[0], _DESC_MAX), _plain(raw[1], _DEV_MAX)
     return {'name': name, 'title': notify.escape(name), 'fresh': _fresh(game),
@@ -592,9 +592,9 @@ async def _tell_lost(game: str, item: dict, detail: str = ''):
     """告诉约的人这次没发成 (附原因) 或被管理员取消了, 机会已经退回。"""
     props, err = _props(game)
     name = '你的游戏' if err else f'《{props["title"]}》'
-    why = f'没有发出\n❗ 原因: {detail}' if detail else '已被管理员取消'
-    await notify.tell(item, f'⚠️ {name}约在 {_when(item.get("send_at"))} 的 @全体 {why}\n'
-                      f'机会已退回, 可以重新预约: /ann {game}\n<@{item.get("user_id")}>')
+    why = f'未发出\n❗ 原因: {detail}' if detail else '已被管理员取消'
+    await notify.tell(item, f'⚠️ {name}预约在 {_when(item.get("send_at"))} 的 @全体 {why}\n'
+                      f'机会已退回, 可重新预约: /ann {game}\n<@{item.get("user_id")}>')
 
 
 async def _watch(game: str, task_id: str):
@@ -611,7 +611,7 @@ async def _watch(game: str, task_id: str):
         if fate not in ('pending', 'unknown'):
             return
         await asyncio.sleep(_CHECK_RETRY)
-    log.warning(f'{game} 的 @全体 预约一直查不到结果, 等下次加载插件、发送 /announce 或面板同步时再查')
+    log.warning(f'{game} 的 @全体 预约多次查询仍无结果, 将在下次加载插件、发送 /announce 或面板同步时重新查询')
 
 
 def start():
@@ -632,8 +632,8 @@ def mark(item: dict) -> dict:
     if item.get('state') == 'used':
         return {'state': 'used', 'text': f'已使用 {_used_day(item)}'.strip()}
     if _waiting(item):
-        return {'state': 'waiting', 'text': '等 LGTBot 重启后可用'}
-    return {'state': '', 'text': '还没用过'}
+        return {'state': 'waiting', 'text': '待 LGTBot 重启后可用'}
+    return {'state': '', 'text': '未使用'}
 
 
 def overview() -> dict:
@@ -661,12 +661,12 @@ async def sync() -> dict:
 
 
 async def reset(game: str) -> str:
-    """面板「取消预约」「现在放开」: 预约先去 LGTBot 取消, 再把这一次还回去。
+    """面板「取消预约」「提前开放」: 预约先去 LGTBot 取消, 再把这一次还回去。
 
     返回错误信息, 空串 = 成功。"""
     item = store.at_all_get(game)
     if not item:
-        return '这个游戏现在没有预约'
+        return '该游戏当前没有预约'
     if item.get('state') != 'booked':
         _drop(game, item)
         return ''
@@ -675,8 +675,8 @@ async def reset(game: str) -> str:
     if res['code'] == 'not_found':          # 已经不在待发里了: 点的这一下可能刚好发出去
         fate, _ = await _settle(cfg, game, item, tell=True)
         if fate == 'sent':
-            return '这条 @全体 已经发出, 不能取消了'
-        return '这条 @全体 正在发送, 请稍后同步再看' if fate in ('pending', 'unknown') else ''
+            return '该条 @全体 已发出, 无法取消'
+        return '该条 @全体 正在发送, 请稍后同步状态查看' if fate in ('pending', 'unknown') else ''
     if not res['ok']:
         return f'取消预约失败: {_why(res)}'
     if _drop(game, item, 'cancelled', '管理员取消'):
@@ -685,10 +685,10 @@ async def reset(game: str) -> str:
 
 
 def set_used(game: str, used: bool) -> str:
-    """权限弹窗里的「移除权限」(不发也记成已使用, 不能再约) 与「加回权限」。返回错误信息, 空串 = 成功。"""
+    """权限弹窗里的「移除权限」(不发也记成已使用, 不能再约) 与「恢复权限」。返回错误信息, 空串 = 成功。"""
     state = store.at_all_get(game).get('state')
     if state == 'booked':
-        return '这个游戏正约着 @全体, 请先取消预约'
+        return '该游戏已预约 @全体, 请先取消预约'
     if not used:
         store.at_all_clear(game)
     elif not state:

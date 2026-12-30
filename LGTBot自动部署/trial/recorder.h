@@ -116,7 +116,7 @@ class Recorder
         CheckEcho_(who, text);
         CollectTokens_(text);
         if (++since_command_ > k_max_per_command) {
-            Event({"problem", "loop", "连发了 " + std::to_string(k_max_per_command) + " 条消息还没停", command_});
+            Event({"problem", "loop", "已连续发送 " + std::to_string(k_max_per_command) + " 条消息且仍未停止", command_});
             Finish();
             _exit(6);
         }

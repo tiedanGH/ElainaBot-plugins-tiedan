@@ -195,9 +195,9 @@ def delete_record(rid: str, with_files: bool = True) -> dict:
     if target is None:
         return {'ok': False, 'error': '记录不存在', 'files': []}
     if target.get('stage') == 'received':
-        return {'ok': False, 'error': '这次上传还在处理, 稍后再删', 'files': []}
+        return {'ok': False, 'error': '该上传仍在处理, 请稍后再删除', 'files': []}
     if target.get('stage') in ACTIVE:
-        return {'ok': False, 'error': '还在暂存区, 请先在「暂存区」页通过或拒绝', 'files': []}
+        return {'ok': False, 'error': '该内容仍在暂存区, 请先在「暂存区」页通过或拒绝', 'files': []}
     try:
         _write_lines([s for s in _lines() if _line_id(s) != rid])
     except OSError as e:
@@ -372,7 +372,7 @@ def download_path(rid: str, kind: str) -> tuple[str | None, str]:
         root = ARCHIVES_DIR
         full = resolve(str(rec.get('archive_file') or ''))
         if not full:
-            return None, '这条记录没有压缩包留档 (上传时未开启留档)'
+            return None, '该记录无压缩包留档 (上传时未开启留档)'
     else:
         return None, '未知的下载类型'
     root = os.path.realpath(root)
@@ -733,10 +733,10 @@ def delete_entry(rel: str) -> str:
         broot = next((r for r in map(os.path.realpath, (BACKUPS_DIR, PENDING_DIR, TRIALS_DIR))
                       if full.startswith(r + os.sep)), '')
         if not broot:
-            return '只允许删除 backups、pending 或 trials 下的文件夹'
+            return '仅允许删除 backups、pending 或 trials 下的文件夹'
         unit = os.path.relpath(full, broot).split(os.sep)[0]
         if any(r['id'] == unit and r.get('stage') in ACTIVE for r in list_records()):
-            return '这一份还在暂存区, 请在「暂存区」页通过或拒绝'
+            return '该内容仍在暂存区, 请在「暂存区」页通过或拒绝'
         shutil.rmtree(full, ignore_errors=True)
         if os.path.exists(full):
             return '删除失败, 文件可能被占用'

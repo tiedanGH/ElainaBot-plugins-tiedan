@@ -177,7 +177,7 @@ ck('  起的是接着干活的和清理的', started == ['_work', '_rotate'], st
 print('\n[5] 面板: 分页')
 wipe()
 for i in range(230):
-    rec(rid(1, i), stage='deployed' if i % 2 else 'review', verdict='pass' if i % 2 else 'reject')
+    rec(rid(1, i), stage='deployed' if i % 2 else 'review', verdict='pass' if i % 2 else 'reject', forced=i < 10)
 
 
 def page(**query):
@@ -190,6 +190,7 @@ got = [r['id'] for p in pages for r in p['records']]
 ck('一页 100 条, 接着取能取全, 新的在前', [len(p['records']) for p in pages] == [100, 100, 30] and got == ids(), len(got))
 ck('  统计按全部算, 不是按这一页', all(p['stats']['total'] == 230 and p['stats']['passed'] == p['stats']['rejected'] == 115
                                  for p in pages), pages[0]['stats'])
+ck('  「已上线（含强制）」只数上线了的强制上传', pages[0]['stats']['forced'] == 5, pages[0]['stats'])
 ck('  参数写错 / 超出 → 从头 / 空页', page(offset='x')['records'][0]['id'] == got[0] and page(offset='999')['records'] == []
    and page(offset='-5')['records'][0]['id'] == got[0])
 ck('  告诉面板留多少天', pages[0]['keep_days'] == 90)

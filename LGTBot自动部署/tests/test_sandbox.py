@@ -23,7 +23,7 @@ ck = _env.Checker()
 
 if os.name != 'posix':
     res = asyncio.run(sandbox.build({}, 'g', 'x'))
-    ck('Windows 上跑不了 → 说清楚, 不报代码有问题', res['status'] == 'error' and '只能在 Linux 上跑' in res['error'], res)
+    ck('Windows 上跑不了 → 说清楚, 不报代码有问题', res['status'] == 'error' and '仅支持在 Linux 上运行' in res['error'], res)
     if ck.fail:
         ck.done()
     here = os.path.abspath(__file__)
@@ -168,7 +168,7 @@ sandbox.TIMEOUT = 1
 res = asyncio.run(sandbox.build(files('#include <regex>\n#include <map>\n#include <iostream>\n#include <bits/stdc++.h>\n'
                                       'int f(int);\nconstexpr long g(long n) { long s = 0; for (long i = 0; i < n; ++i) s += i % 7; return s; }\n'
                                       'constexpr long a = g(250000), b = g(250001), c = g(250002), d = g(250003);\n'), 'g', ENGINE))
-ck('超时 → 说清楚, 不算代码的问题', res['status'] == 'error' and '没编完' in res['error'], res)
+ck('超时 → 说清楚, 不算代码的问题', res['status'] == 'error' and '仍未完成' in res['error'], res)
 sandbox.TIMEOUT = real[0]
 if subprocess.run(['bash', '-c', 'ulimit -v 60000; python3 -c "bytearray(400 << 20)"'], capture_output=True).returncode:
     sandbox._MEMORY_KB = 60 * 1024
@@ -180,7 +180,7 @@ else:
 sandbox.TIMEOUT, sandbox._FILE_KB, sandbox._OUTPUT_MAX = 60, 4096, 1 << 20     # 平时两秒就停, 时限放宽是怕机器正忙
 LOOP = '#if __INCLUDE_LEVEL__ < 60\n#include "loop.h"\n#include "loop.h"\n#endif\n'
 res = asyncio.run(sandbox.build(files('#include "loop.h"\n' + OK, **{'loop.h': LOOP}), 'g', ENGINE))
-ck('头文件自己套自己, 输出没完没了 → 半路停掉, 不会塞满内存和硬盘', res['status'] == 'error' and '输出太多' in res['error'], res)
+ck('头文件自己套自己, 输出没完没了 → 半路停掉, 不会塞满内存和硬盘', res['status'] == 'error' and '输出过多' in res['error'], res)
 ck('  编译进程也停了, 目录也删了', not left(store.SANDBOX_DIR) and os.listdir(store.SANDBOX_DIR) == [], left(store.SANDBOX_DIR))
 sandbox.TIMEOUT, _, _, sandbox._OUTPUT_MAX = real
 if subprocess.run(['bash', '-c', f'ulimit -f 64; head -c 1000000 /dev/zero > {_env.SANDBOX}/zero'], capture_output=True).returncode:

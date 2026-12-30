@@ -66,15 +66,15 @@ def usage() -> str:
         *(['-> 预约 @全体 宣传游戏',
            '/ann [文件夹名]'] if cfg.get('at_all_enabled') else []),
         '',
-        '🔸上传需引用一条自己发的群文件消息, 初审和编译测试通过后进入暂存区, 管理员复审通过才上线',
-        '🔸压缩包: 换掉 lgtbot 下同名的整个文件夹',
-        '🔸新游戏的目录名就是压缩包名, 必须全部小写 (小写字母、数字、下划线 _, 不以数字开头)',
-        '🔸单文件: 放进 lgtbot 下已存在的指定文件夹, 重名文件直接替换; 复审之前分几次传的会合在一起',
+        '🔸上传需引用一条自己发送的群文件消息, 初审和编译测试通过后进入暂存区, 经管理员复审通过后上线',
+        '🔸压缩包: 替换 lgtbot 下同名的整个文件夹',
+        '🔸新游戏的目录名即压缩包名, 必须全部小写 (小写字母、数字、下划线 _, 不以数字开头)',
+        '🔸单文件: 放入 lgtbot 下已存在的指定文件夹, 重名文件直接替换; 复审之前分次上传的文件将合并处理',
         '🔸压缩包支持 zip / tar.gz / tar.bz2 / tar.xz',
     ]
     if required:
         lines.append('🔸压缩包必须包含: ' + '、'.join(required))
-    lines.append('🔸不能带 .py 文件与以 . 开头的隐藏文件 (开发脚本请留在本地)')
+    lines.append('🔸不得包含 .py 文件与以 . 开头的隐藏文件 (开发脚本请保留在本地)')
     lines.append('🔸rule.md 需有原作标注 (改编需注明「改编自 X」)')
     lines.append('🔸新游戏上线后目录自动绑定上传者, 此后仅绑定用户可更新该目录')
     return '\n'.join(lines)
@@ -140,11 +140,11 @@ async def handle(event, argline: str, force: bool = False) -> bool:
     own = True if force else await quoted.is_own(event, ref)
     if own is None:
         saved = store.save_diagnostic(store.new_record_id(), quoted.debug_payload(event))
-        log.warning(f'认不出引用的文件是谁发的, 原始载荷已存 {saved or "(保存失败)"}')
+        log.warning(f'未能识别引用文件的发送人, 原始载荷已存 {saved or "(保存失败)"}')
         await notify.send(event, '❌ 未能识别当前文件发送人, 请将文件重新发到群里再引用')
         return False
     if not own:
-        await notify.send(event, '❌ 只能上传自己发的群文件, 请由发文件的人执行本指令')
+        await notify.send(event, '❌ 仅能上传自己发送的群文件, 请由文件发送人执行本指令')
         return False
 
     fname = store.safe_filename(ref.get('filename'))
@@ -156,13 +156,13 @@ async def handle(event, argline: str, force: bool = False) -> bool:
     if fname.startswith('.'):
         await notify.send(event, '❌ 不接受以 . 开头的隐藏文件\n'
                                  '这类文件 (.DS_Store、.gitignore 等) 不应进入游戏目录, '
-                                 '请确认引用的是正确的文件')
+                                 '请确认引用的文件是否正确')
         return False
     # .py 同理 (理由见 archive._reject_scripts): 而且必须拦在下载之前 —— 留档原件会写成
     # data/archives/<记录号>_<文件名>, 以 .py 结尾, 一落盘就触发本插件热重载
     if archive.is_script(fname):
         await notify.send(event, '❌ 不接受 .py 文件\n'
-                                 '游戏目录用不到 Python 脚本, 开发用的脚本请留在本地')
+                                 '游戏目录无需 Python 脚本, 开发脚本请保留在本地')
         return False
     is_archive = quoted.archive_ext(fname) in quoted.ARCHIVE_EXTS
     if not folder and not is_archive:
@@ -185,19 +185,19 @@ async def handle(event, argline: str, force: bool = False) -> bool:
     if exists and not force:
         owner = store.perm_get(game)
         if owner is None:
-            await notify.send(event, '❌ 权限不足: 这个游戏目录尚未绑定更新权限\n'
+            await notify.send(event, '❌ 权限不足: 该游戏目录尚未绑定更新权限\n'
                                      '已有游戏目录仅绑定用户可更新, 请联系管理员在后台「权限管理」页绑定')
             return False
         if owner.get('user_id') != (event.user_id or ''):
-            await notify.send(event, '❌ 权限不足: 这个游戏目录已绑定给其他用户\n'
+            await notify.send(event, '❌ 权限不足: 该游戏目录已绑定其他用户\n'
                                      '仅绑定用户可更新该目录, 如需变更请联系管理员')
             return False
     # 新游戏进了暂存区就占住目录名, 免得别人抢先传一个同名的
     if not exists and not force and held and held.get('user_id') != (event.user_id or ''):
-        await notify.send(event, '❌ 这个目录名已被占用: 其他用户的同名新游戏正在等待复审, 请换一个目录名')
+        await notify.send(event, '❌ 该目录名已被占用: 其他用户的同名新游戏正在等待复审, 请更换目录名')
         return False
     if not exists and folder and not held:
-        await notify.send(event, '❌ 目标下不存在这个文件夹, 请检查文件夹名称')
+        await notify.send(event, '❌ 目标下不存在该文件夹, 请检查文件夹名称')
         return False
     # 新游戏的目录名 (= 压缩包名) 要合规范 (deploy.bad_game_name), force 也一样 —— 编译认它。
     # 已有的目录不查: 名字早定了, 不拿新规矩卡它们的更新
@@ -420,15 +420,15 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
             record.update(stage='hidden', error=str(e))
             return await _finish_fail(
                 event, cfg, record, '压缩包含隐藏文件, 已拒收', notify_dev=False, reason=e.public,
-                suffix='请删掉这些以 . 开头的文件/目录后重新打包上传 '
-                       '(常见的是 .git、.DS_Store、.vscode)')
+                suffix='请删除这些以 . 开头的文件/目录后重新打包上传 '
+                       '(常见的有 .git、.DS_Store、.vscode)')
         except archive.ScriptMemberError as e:
             # 同样排在 ArchiveError 之前、同样不 @ 开发者: 删掉重打就好
             record.update(stage='script', error=str(e))
             return await _finish_fail(
                 event, cfg, record, '压缩包含 .py 文件, 已拒收', notify_dev=False, reason=e.public,
-                suffix='请删掉这些 .py 文件后重新打包上传 (游戏目录用不到 Python 脚本, '
-                       '生成素材之类的开发脚本请留在本地)')
+                suffix='请删除这些 .py 文件后重新打包上传 (游戏目录无需 Python 脚本, '
+                       '生成素材等开发脚本请保留在本地)')
         except archive.ArchiveError as e:
             record.update(stage='extract', error=str(e))
             return await _finish_fail(event, cfg, record, '压缩包校验失败', reason=e.public)
@@ -448,7 +448,7 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
             return await _finish_fail(
                 event, cfg, record, '名称不一致, 已拒收', notify_dev=False,
                 reason='压缩包名与包内文件夹名不一致',
-                suffix='请把压缩包与包内的文件夹改成同一个名字 (即游戏目录名) 后重新上传')
+                suffix='请将压缩包与包内文件夹改为相同名称 (即游戏目录名) 后重新上传')
 
         # 4) 采集送审内容 (仅文字)
         pkg = await asyncio.to_thread(archive.collect, staging, limits)
@@ -484,7 +484,7 @@ async def _pipeline(event, cfg: dict, ref: dict, record: dict, target: dict, fol
 
     # 6) 初审
     if not cfg.get('review_enabled'):
-        _skip_review(record, pkg, 'skip', '(初审已在面板关闭, 本次只靠沙箱编译与人工复审)')
+        _skip_review(record, pkg, 'skip', '(初审已在面板关闭, 本次仅依靠沙箱编译与人工复审)')
         return await _hand_over(record, source)
 
     # 6.5) 送审文本超出总量上限 → 直接拒收, 不送审。
@@ -673,7 +673,7 @@ def _oversize_lines(ov: dict) -> list:
     路径是上传者起的, 不进群; 只有常见的固定文件名 (_public_name) 才点名。"""
     if not ov.get('largest'):
         return []
-    return ['📄 最大的几个文本文件: ' + '、'.join(
+    return ['📄 体积最大的文本文件: ' + '、'.join(
         f'{_public_name(f["path"]) or "其他文件"} {_size_mb(f["size"])}' for f in ov['largest'])]
 
 
@@ -783,18 +783,18 @@ async def _cancelled(event, record: dict):
 
 def _cancel_text(record: dict) -> str:
     at = f'<@{record["user_id"]}> ' if record.get('user_id') else ''
-    return '\n'.join(['⚠️ 处理被中断 (插件重载或机器人重启), 这次没有完成', f'📦 {notify.what(record)}',
+    return '\n'.join(['⚠️ 处理已中断 (插件重载或机器人重启), 本次上传未完成', f'📦 {notify.what(record)}',
                       f'🆔 记录: {record["id"]}', f'{at}请稍后重新上传'])
 
 
 # ==================== 重复上传 ====================
 
 _STAGE_TEXT = {
-    'received': '未处理完', 'download': '下载失败', 'extract': '解压或校验失败',
+    'received': '未处理完成', 'download': '下载失败', 'extract': '解压或校验失败',
     'integrity': '压缩包不完整', 'hidden': '含隐藏文件被拒', 'script': '含 .py 文件被拒',
     'name': '名称不一致被拒', 'review': '审核阶段结束', 'deploy': '部署失败',
     'testing': '正在编译测试', 'test': '编译测试未通过', 'staged': '正在等待管理员复审', 'queued': '复审通过, 正在上线',
-    'denied': '复审未通过', 'merged': '已被后来的上传取代',
+    'denied': '复审未通过', 'merged': '已被后续上传取代',
     'deployed': '已上线', 'duplicate': '重复上传被拒', 'recompile': '重新编译',
     'error': '处理异常', 'cancelled': '任务被取消',
 }
@@ -830,5 +830,5 @@ def _record_outcome(rec: dict) -> str:
 
 def _dup_tip(dup: dict) -> str:
     if dup.get('stage') in store.ACTIVE:
-        return '这一份已经在处理了, 请耐心等待, 结果会发到群里'
-    return '内容没有任何改动就不必重传; 请修改后再上传, 或联系管理员人工处理'
+        return '该内容已在处理中, 请耐心等待, 结果将发送到群内'
+    return '内容未作改动时无需重新上传; 请修改后再上传, 或联系管理员人工处理'

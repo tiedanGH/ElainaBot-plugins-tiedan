@@ -41,10 +41,10 @@ _busy = False
 
 # 发送失败时 event.error 里常见的错误码 (官方文档「上传富媒体文件」的错误码表)
 _HINTS = {
-    '40093002': '超过今日发送文件容量上限, 明天再试',
+    '40093002': '已超过今日发送文件容量上限, 请明天再试',
     '850031': '文件超过大小限制',
     '850018': '机器人被禁言',
-    '40093001': '分片上传通道异常, 稍后重试',
+    '40093001': '分片上传通道异常, 请稍后重试',
 }
 
 
@@ -148,7 +148,7 @@ async def handle(event, argline: str) -> bool:
     args = (argline or '').split()
     if len(args) != 1:
         await notify.send(event, '❌ 用法: /download <文件夹名>\n'
-                                '把 lgtbot 下这个游戏目录打包成 zip 上传压缩包')
+                                '将 lgtbot 下的指定游戏目录打包为 zip 后发送')
         return False
     name = args[0]
     name_err = deploy.bad_name(name)
@@ -162,7 +162,7 @@ async def handle(event, argline: str) -> bool:
         return False
     path = find_game(target, name)
     if not path:
-        await notify.send(event, '❌ 上传目录下没有这个游戏目录')
+        await notify.send(event, '❌ 上传目录下不存在该游戏目录')
         return False
 
     # 限流放在参数都校验过之后: 打错名字不该白白吃掉一次冷却。
@@ -200,10 +200,10 @@ async def _run(event, path: str, name: str):
             return
         except OSError as e:
             log.warning(f'打包游戏目录失败 ({path}): {e}')
-            await notify.send(event, '❌ 打包失败 (服务器读盘出错), 详情见日志')
+            await notify.send(event, '❌ 打包失败 (服务器读取文件出错), 详情见日志')
             return
         if not count:
-            await notify.send(event, '❌ 这个游戏目录是空的')
+            await notify.send(event, '❌ 该游戏目录为空')
             return
         size = f'{len(data) / 1048576:.2f} MB'
         sent = await event.reply_file(data, f'📦 共 {count} 个文件, {size}', file_name=_zip_name(name))

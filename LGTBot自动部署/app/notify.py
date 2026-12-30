@@ -51,7 +51,7 @@ async def tell(item: dict, text: str) -> bool:
         if i + 1 < _CONNECT_TRIES:
             await asyncio.sleep(_CONNECT_WAIT)
     else:
-        log.warning('群消息没发出去: 机器人不在线')
+        log.warning('群消息未能发出: 机器人不在线')
         return False
     try:
         ret = await sender.send_to_group(item['group_id'], text)

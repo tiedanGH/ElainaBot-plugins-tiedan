@@ -68,7 +68,7 @@ def bad_game_name(name: str) -> str:
     """
     if _GAME_NAME_RE.fullmatch(name or ''):
         return ''
-    return '新游戏目录名必须全部小写: 只能用小写字母、数字和下划线 _, 不能以数字开头, 最长 63 个字符'
+    return '新游戏目录名必须全部小写: 仅可使用小写字母、数字和下划线 _, 不能以数字开头, 最长 63 个字符'
 
 
 def check_target(target: dict) -> str:
@@ -126,16 +126,16 @@ def prepare(content: str, game: str, whole: bool, target: dict) -> tuple[dict, s
         hits = reload_triggers(live) if exists else []
         if hits:
             shown = '、'.join(hits[:5]) + (f' 等 {len(hits)} 个' if len(hits) > 5 else '')
-            return {}, (f'正式目录里的旧版本有 .py 文件 ({shown}), 替换时挪进备份会触发框架热重载、打断上线, '
-                        '请先在服务器上删掉这些文件')
+            return {}, (f'正式目录中的旧版本含有 .py 文件 ({shown}), 替换时移入备份会触发框架热重载并中断上线, '
+                        '请先在服务器上删除这些文件')
         had = exists
     else:
         if not exists:
-            return {}, '正式目录里已经没有这个游戏了, 单文件更新没法上线'
+            return {}, '正式目录中已不存在该游戏, 单文件更新无法上线'
         names = sorted(os.listdir(content))
         clash = [n for n in names if os.path.isdir(os.path.join(live, n))]
         if clash:
-            return {}, f'正式目录里有同名的文件夹: {"、".join(clash)}'
+            return {}, f'正式目录中存在同名文件夹: {"、".join(clash)}'
         had = [n for n in names if os.path.exists(os.path.join(live, n))]
     base, i = f'{game}.{time.strftime("%Y%m%d-%H%M%S")}', 0
     backup = base
@@ -185,7 +185,7 @@ def rollback(undo: dict, target: dict) -> str:
             _touch(now)
     with contextlib.suppress(OSError):
         os.rmdir(backup)
-    return '找不到旧版本的备份, 正式目录没有动' if lost else ''
+    return '未找到旧版本的备份, 正式目录未作改动' if lost else ''
 
 
 def _touch(path: str):

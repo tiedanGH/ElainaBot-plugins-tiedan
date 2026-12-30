@@ -260,18 +260,18 @@ ck('  查看规则 = 回调 /规则 X', btns[0][1]['action'] == {'type': 1, 'per
 print('\n[1b] 模板: 校验')
 B1 = '[[{text: "玩", data: "/新游戏 {game}"}]]'
 for scope, content, btn, want in (
-        ('all', ' \n ', '', '内容要填'), ('all', '很' * 1001, '', '不超过 1000'), ('xx', 'a', '', '适用范围'),
-        ('all', '玩《{gmae}》', '', '没有 {gmae} 这个参数'), ('all', '玩《{ game }》', '', '没有 { game } 这个参数'),
-        ('all', 'a', '[[{text: "{名字}"}]]', '没有 {名字} 这个参数'), ('all', 'a', '[[{text: "a", data: "{x}"}]]', '没有 {x}'),
-        ('all', 'a', '[[{text: "a", link: "https://a.b/{y}"}]]', '没有 {y}'),
-        ('all', 'a', '[[{text: "a"}', '写法有误'), ('all', 'a', '[[{text: "a", data: /规则 {game}}]]', '要加引号'),
-        ('all', 'a', '"文字"', '按钮要写成'), ('all', 'a', '[{text: "a"}]', '按钮要写成'), ('all', 'a', '[[], []]', '按钮要写成'),
-        ('all', 'a', '[["a"]]', '第 1 行第 1 个按钮应写成'), ('all', 'a', '[[{data: "x"}]]', '没有文字'),
-        ('all', 'a', '[[{text: "  "}]]', '没有文字'), ('all', 'a', '[[{text: "a", data: ""}]]', 'data 是空的'),
-        ('all', 'a', '[[{text: "a", link: "javascript:alert(1)"}]]', 'link 要以 http'),
-        ('all', 'a', '[[{text: "a", type: 3}]]', 'type 只能是'), ('all', 'a', '[[{text: "a", type: true}]]', 'type 只能是'),
-        ('all', 'a', '[[{text: "a", style: 5}]]', 'style 只能是'),
-        ('all', 'a', '[[{text: "a"}], [{text: "b"}, {text: "c", 颜色: 1}]]', '第 2 行第 2 个按钮不支持 颜色'),
+        ('all', ' \n ', '', '内容不能为空'), ('all', '很' * 1001, '', '不超过 1000'), ('xx', 'a', '', '适用范围'),
+        ('all', '玩《{gmae}》', '', '参数 {gmae} 不存在'), ('all', '玩《{ game }》', '', '参数 { game } 不存在'),
+        ('all', 'a', '[[{text: "{名字}"}]]', '参数 {名字} 不存在'), ('all', 'a', '[[{text: "a", data: "{x}"}]]', '参数 {x}'),
+        ('all', 'a', '[[{text: "a", link: "https://a.b/{y}"}]]', '参数 {y}'),
+        ('all', 'a', '[[{text: "a"}', '格式有误'), ('all', 'a', '[[{text: "a", data: /规则 {game}}]]', '须加引号'),
+        ('all', 'a', '"文字"', '按钮格式应为'), ('all', 'a', '[{text: "a"}]', '按钮格式应为'), ('all', 'a', '[[], []]', '按钮格式应为'),
+        ('all', 'a', '[["a"]]', '第 1 行第 1 个按钮应写为'), ('all', 'a', '[[{data: "x"}]]', '缺少文字'),
+        ('all', 'a', '[[{text: "  "}]]', '缺少文字'), ('all', 'a', '[[{text: "a", data: ""}]]', 'data 为空'),
+        ('all', 'a', '[[{text: "a", link: "javascript:alert(1)"}]]', 'link 须以 http'),
+        ('all', 'a', '[[{text: "a", type: 3}]]', 'type 仅可为'), ('all', 'a', '[[{text: "a", type: true}]]', 'type 仅可为'),
+        ('all', 'a', '[[{text: "a", style: 5}]]', 'style 仅可为'),
+        ('all', 'a', '[[{text: "a"}], [{text: "b"}, {text: "c", 颜色: 1}]]', '第 2 行第 2 个按钮不支持字段 颜色'),
         ('all', 'a', str([[{'text': 'a'}]] * 6), '最多 5 行'), ('all', 'a', str([[{'text': 'a'}] * 6]), '每行最多 5 个')):
     tpl, err = templates.parse(scope, content, btn)
     ck(f'{want} ← {(btn or content)[:44].strip()!r}', want in err and not tpl, (tpl, err))
@@ -314,8 +314,8 @@ fresh_lgt()
 game('mine')
 game('other', bind='u2')
 game('nobody', bind='')
-for arg, ev, want in ((P, Ev(), '没有这个游戏目录'), (f'{P}..x', Ev(), '名称不合法'), ('nobody', Ev(), '还没有绑定用户'),
-                      ('other', Ev(), '只有这个游戏目录绑定的用户'), ('帮助', Ev(), '看自己可预约的游戏\n/ann\n'),
+for arg, ev, want in ((P, Ev(), '不存在该游戏目录'), (f'{P}..x', Ev(), '名称不合法'), ('nobody', Ev(), '尚未绑定用户'),
+                      ('other', Ev(), '仅该游戏目录的绑定用户'), ('帮助', Ev(), '查看自己可预约的游戏\n/ann\n'),
                       ('HELP', Ev(), '/ann <文件夹名> <模板号> <时间>'), (f'mine 1 20:00 {P}', Ev(), '/ann <文件夹名>'),
                       (f'mine {P}', Ev(), '/ann <文件夹名>')):
     out = say(arg, ev)
@@ -324,9 +324,9 @@ ck('不在生效范围的群 → 静默', say('mine', Ev(group='g2')) == '')
 config.update({'enabled': False})
 ck('插件关闭 → 静默', say('mine') == '')
 config.update({'enabled': True, 'at_all_enabled': False})
-ck('没开 @全体 → 说一句', '还没有开启' in say('mine'))
+ck('没开 @全体 → 说一句', '尚未开启' in say('mine'))
 config.update({'at_all_enabled': True, 'at_all_group': ''})
-ck('没填发送群 → 同样当没开启', '还没有开启' in say('mine'))
+ck('没填发送群 → 同样当没开启', '尚未开启' in say('mine'))
 config.update({'at_all_group': GID})
 out = say('mine')
 ck('看模板 (文字版): 三个模板、按钮、最近可约、用法', all(x in out for x in (
@@ -337,7 +337,7 @@ at('2026-12-24 22:00')
 ck('  今天过了 22:00 → 最近可约是明天', '最近可约: 明天 (12-25 周五)' in say('mine'))
 at('2026-12-24 15:00')
 game('adv', desc='加群 123456789')
-ck('  简介被去掉时说明原因', '那一行不会发出' in say('adv') and '123456789' not in say('adv'))
+ck('  简介被去掉时说明原因', '相应的行不会发出' in say('adv') and '123456789' not in say('adv'))
 
 print('\n[3b] 模板画成图发')
 
@@ -426,17 +426,17 @@ store.at_all_set('l_wait', new_since=ts('2026-12-24 12:00'))
 lgt.calls.clear()
 out = say('', Ev('u7'))
 ck('按用没用过分组, 约着的带时间', all(f'\n{x}\n' in out for x in (
-    '🔵 还没用过 (2): l\\_free、l\\_free2', '🟠 已预约 (1): l\\_book (12-24 周四 20:00)', '⏳ 等 LGTBot 重启后能约 (1): l\\_wait',
+    '🔵 未使用 (2): l\\_free、l\\_free2', '🟠 已预约 (1): l\\_book (12-24 周四 20:00)', '⏳ 待 LGTBot 重启后可预约 (1): l\\_wait',
     '⚪ 已使用 (2): l\\_off、l\\_used')), out)
-ck('  没过审的只报个数, 不报名字; 服务器上没有的不列', '另有 1 个最近一次上传时没开审核' in out and 'skip' not in out and 'gone' not in out, out)
+ck('  没过审的只报个数, 不报名字; 服务器上没有的不列', '另有 1 个游戏最近一次上传时未开启审核' in out and 'skip' not in out and 'gone' not in out, out)
 ck('  不去问 LGTBot, 也不列别人的', not lgt.calls and 'mine' not in out)
-ck('  只有一种状态 → 只有那一行', [x[:6] for x in say('', Ev('u2')).split('\n')] == ['📣 @全体 ', '🔵 还没用过', '> 💡 看模', '> 全部用法'],
+ck('  只有一种状态 → 只有那一行', [x[:6] for x in say('', Ev('u2')).split('\n')] == ['📣 @全体 ', '🔵 未使用 ', '> 💡 查看', '> 全部用法'],
    say('', Ev('u2')))
-ck('名下没有游戏 → 说怎么才有', '还没有绑定的游戏' in say('', Ev('u9')))
+ck('名下没有游戏 → 说怎么才有', '尚无绑定的游戏' in say('', Ev('u9')))
 
 print('\n[4] 预约')
 fresh_lgt()
-for arg, want in (('mine 0 20:00', '模板号填 1 到 3'), ('mine 4 20:00', '模板号填 1 到 3'), (f'mine {P} 20:00', '模板号'),
+for arg, want in (('mine 0 20:00', '模板号应为 1 到 3'), ('mine 4 20:00', '模板号应为 1 到 3'), (f'mine {P} 20:00', '模板号'),
                   ('mine 1 23:00', '9:00 到 22:00'), ('mine 1 2026-12-25', '9:00 到 22:00')):
     out = say(arg)
     ck(f'「{arg}」→ 拒绝', want in out and P not in out and not lgt.pending, out)
@@ -456,7 +456,7 @@ ck('  记进发送记录: 谁、哪个游戏、什么内容、什么时候', len
    == ('t1', 'mine', '示例棋', '招募开局', 'u1') and log[0]['content'] == lgt.pending[0]['content']
    and (log[0]['booked_at'], log[0]['send_at']) == (ts('2026-12-24 15:00'), ts('2026-12-24 20:00')), log)
 out = say('mine 1 21:00')
-ck('已经约过 → 先取消才能改', '约在 12-24 周四 20:00' in out and '/ann mine 取消' in out and len(lgt.pending) == 1, out)
+ck('已经约过 → 先取消才能改', '预约在 12-24 周四 20:00' in out and '/ann mine 取消' in out and len(lgt.pending) == 1, out)
 
 fresh_lgt()
 out = say('mine 1 10:00')
@@ -483,13 +483,13 @@ store.at_all_clear('b1')
 out = say('b1 1 20:00')
 ck('  LGTBot 历史被挤掉了, 本插件账上用掉的那天也算', '12-27 周日 20:00' in out, out)
 config.update({'at_all_gap_days': 9})
-ck('间隔大过 7 天 → 说约满了', '7 天都约满了' in say('b2 1 20:00'))
-ck('  预览里也说约满了', '7 天都约满了' in say('b2'))
+ck('间隔大过 7 天 → 说约满了', '7 天均已约满' in say('b2 1 20:00'))
+ck('  预览里也说约满了', '7 天均已约满' in say('b2'))
 config.update({'at_all_gap_days': 1})
 fresh_lgt()
 for i in range(7):
     lgt.direct.add(date(2026, 12, 24) + timedelta(days=i))
-ck('7 天全被占 → 约满了, 不记账', '7 天都约满了' in say('mine 1 20:00') and not store.at_all_get('mine'))
+ck('7 天全被占 → 约满了, 不记账', '7 天均已约满' in say('mine 1 20:00') and not store.at_all_get('mine'))
 fresh_lgt()
 say('mine 1 16:00')
 at('2026-12-24 16:15')
@@ -513,11 +513,11 @@ say('mine 1 20:00')
 at('2026-12-24 20:30')
 lgt.finish('t1', True)
 out = say('mine')
-ck('发出去了 → 用掉了', '已经在 2026-12-24 用过了' in out and store.at_all_get('mine')['state'] == 'used', out)
-ck('  再约 → 不给', '用过了' in say('mine 1 21:00') and not lgt.pending)
+ck('发出去了 → 用掉了', '已于 2026-12-24 使用' in out and store.at_all_get('mine')['state'] == 'used', out)
+ck('  再约 → 不给', '仅限 1 次' in say('mine 1 21:00') and not lgt.pending)
 store.perm_delete('mine')
 store.perm_set('mine', 'u3', 'x')
-ck('  删绑定再绑给别人 → 还是用过了', '用过了' in say('mine', Ev('u3')))
+ck('  删绑定再绑给别人 → 还是用过了', '仅限 1 次' in say('mine', Ev('u3')))
 store.perm_set('mine', 'u1', 'x')
 store.at_all_wait_restart('mine')
 ck('  当新游戏重新上线 → 也没有第二次', store.at_all_get('mine')['state'] == 'used')
@@ -536,17 +536,17 @@ say('mine 1 20:00')
 out = say('mine CANCEL')
 ck('取消 → 退回, LGTBot 那边也取消了', '机会已退回' in out and not lgt.pending and not store.at_all_get('mine'), out)
 ck('  退回后能再约', '已预约' in say('mine 3 21:00'))
-ck('  两次都有记录, 新的在前', logged() == [('t2', 'booked', ''), ('t1', 'cancelled', '预约的人取消')], logged())
+ck('  两次都有记录, 新的在前', logged() == [('t2', 'booked', ''), ('t1', 'cancelled', '预约人取消')], logged())
 at('2026-12-24 21:05')
 lgt.finish('t2', True)
 out = say('mine 取消')
-ck('已经发出 → 不能取消, 记成用掉', '已经发出' in out and store.at_all_get('mine')['state'] == 'used'
+ck('已经发出 → 不能取消, 记成用掉', '已发出, 无法取消' in out and store.at_all_get('mine')['state'] == 'used'
    and logged()[0] == ('t2', 'sent', ''), (out, logged()))
 fresh_lgt()
 say('mine 1 20:00')
 lgt.errors['cancel'] = 'timeout'
 out = say('mine cancel')
-ck('接口没响应 → 账不动, 可以再试', '没有响应' in out and store.at_all_get('mine')['state'] == 'booked', out)
+ck('接口没响应 → 账不动, 可以再试', '无响应' in out and store.at_all_get('mine')['state'] == 'booked', out)
 
 print('\n[7] 到点核对结果')
 
@@ -572,7 +572,7 @@ item = booked_then(lambda: lgt.finish('t1', False, ''))
 ck('没发成又没给原因 → 说原因不明, 不说成被取消', '原因: 原因不明' in TOLD[0][1] and logged()[0][1:] == ('failed', '原因不明'), TOLD)
 item = booked_then(lambda: lgt.pending.clear())
 ck('管理员在 LGTBot 取消 → 退回并告诉他', not item and '已被管理员取消' in TOLD[0][1]
-   and logged() == [('t1', 'cancelled', '在 LGTBot 那边取消')], (TOLD, logged()))
+   and logged() == [('t1', 'cancelled', '在 LGTBot 侧取消')], (TOLD, logged()))
 item = booked_then(lambda: lgt.errors.update(list='network'))
 ck('查不到结果 → 账不动, 不乱说', item['state'] == 'booked' and not TOLD and len(lgt.calls) >= announce._CHECK_TRIES
    and logged()[0][1] == 'booked')
@@ -598,13 +598,13 @@ async def rebooked_meanwhile(_):
 lgt.list = rebooked_meanwhile
 asyncio.run(announce._settle(config.all_config(), 'mine', old_item))
 ck('等接口回话的工夫又约了新的 → 不把新的清掉, 旧的那条照样有结果', store.at_all_get('mine').get('task_id') == 't9'
-   and logged() == [('t1', 'cancelled', '在 LGTBot 那边取消')], logged())
+   and logged() == [('t1', 'cancelled', '在 LGTBot 侧取消')], logged())
 lgt.list = real_list
 fresh_lgt()
 say('mine 1 20:00')
 lgt.pending.clear()
 at('2027-01-10 12:00')
-ck('过了一周两边都找不到 → 当已发出, 不白送一次', '用过了' in say('mine'))
+ck('过了一周两边都找不到 → 当已发出, 不白送一次', '仅限 1 次' in say('mine'))
 fresh_lgt()
 say('mine 1 20:00')
 lgt.pending.clear()
@@ -622,10 +622,10 @@ tasks.time = types.SimpleNamespace(time=lambda: Clock.cur.timestamp())
 game('newbie')
 store.at_all_wait_restart('newbie')         # 上线时由 pending 调用, 先记账后请求重启见 test_pending
 out = say('newbie 1 20:00')
-ck('重启前约 → 不行', '要等 LGTBot 重启' in out and not lgt.pending, out)
+ck('重启前约 → 不行', '需待 LGTBot 重启' in out and not lgt.pending, out)
 setattr(sys, BOOT, ts('2026-12-24 08:00'))
 announce.start()
-ck('只是插件热重载 (进程没换) → 还是不行', '要等 LGTBot 重启' in say('newbie') and getattr(sys, BOOT) == ts('2026-12-24 08:00'))
+ck('只是插件热重载 (进程没换) → 还是不行', '需待 LGTBot 重启' in say('newbie') and getattr(sys, BOOT) == ts('2026-12-24 08:00'))
 delattr(sys, BOOT)
 at('2026-12-24 16:00')
 tasks.booted_at()                           # 加载插件时就会记
@@ -667,7 +667,7 @@ for name, records, ok, why in (
     out = say(name)
     ck(f'{why} → {"能用" if ok else "不能用"}', ('1. 游戏推荐' in out) is ok, out)
     if not ok:
-        ck('  也不报它的名字', P not in out and '过审一次' in out, out)
+        ck('  也不报它的名字', P not in out and '过审后再预约' in out, out)
 
 print('\n[10] 接口出错: 说法固定, 该管理员处理的 @ 开发者')
 for code, admin in (('unauthorized', True), ('not_admin', True), ('no_push_permission', True), ('no_api', True),
@@ -680,7 +680,7 @@ for code, admin in (('unauthorized', True), ('not_admin', True), ('no_push_permi
        and ('稍后再试' in out) is not admin and ('HTTP' in out) is (code == 'http') and not store.at_all_get('mine'), out)
 fresh_lgt()
 lgt.errors['list'] = 'network'
-ck('列表都拿不到 → 不硬约', '连不上' in say('mine 1 20:00') and not lgt.pending)
+ck('列表都拿不到 → 不硬约', '无法连接' in say('mine 1 20:00') and not lgt.pending)
 ck('  预览照样给', '1. 游戏推荐' in say('mine'))
 fresh_lgt()
 lgt.errors['at-all'] = 'timeout_but_booked'
@@ -688,7 +688,7 @@ out = say('mine 1 20:00')
 ck('约上了但回话丢了 → 去列表认出来, 照常记账', '已预约' in out and store.at_all_get('mine').get('task_id') == 't1', out)
 fresh_lgt()
 lgt.errors['at-all'] = 'timeout'
-ck('真没约上 → 报失败, 不记账', '没有响应' in say('mine 1 20:00') and not store.at_all_get('mine'))
+ck('真没约上 → 报失败, 不记账', '无响应' in say('mine 1 20:00') and not store.at_all_get('mine'))
 
 fresh_lgt()
 
@@ -748,7 +748,7 @@ def reset(name):
 
 fresh_lgt()
 setattr(sys, BOOT, ts('2026-12-24 08:00'))
-ck('没用过 → 权限页高亮', chip('mine') == {'state': '', 'text': '还没用过'}, chip('mine'))
+ck('没用过 → 权限页高亮', chip('mine') == {'state': '', 'text': '未使用'}, chip('mine'))
 say('mine 1 20:00')
 ck('约了 → 已预约 + 时间', chip('mine') == {'state': 'booked', 'text': '已预约 12-24 周四 20:00'}, chip('mine'))
 r = panel(webapi._get_at_all)
@@ -766,7 +766,7 @@ lgt.pending.clear()
 ck('在 LGTBot 面板取消的 → 没同步之前照旧显示', chip('mine')['state'] == 'booked')
 TOLD.clear()
 r = panel(webapi._sync_at_all)
-ck('  点同步 → 退回、记下来、告诉约的人', r['count'] == {'cancelled': 1} and r['records'][0]['detail'] == '在 LGTBot 那边取消'
+ck('  点同步 → 退回、记下来、告诉约的人', r['count'] == {'cancelled': 1} and r['records'][0]['detail'] == '在 LGTBot 侧取消'
    and chip('mine')['state'] == '' and len(TOLD) == 1 and '<@u1>' in TOLD[0][1], (r, TOLD))
 ck('  没有等结果的 → 空', panel(webapi._sync_at_all)['count'] == {} and len(TOLD) == 1)
 
@@ -819,7 +819,7 @@ at('2026-12-24 20:01')
 lgt.finish('t1', True)
 TOLD.clear()
 r = reset('mine')
-ck('点取消时刚好发出去了 → 不还回去, 说清楚, 数据照样给', not r['success'] and '已经发出' in r['error']
+ck('点取消时刚好发出去了 → 不还回去, 说清楚, 数据照样给', not r['success'] and '已发出, 无法取消' in r['error']
    and store.at_all_get('mine')['state'] == 'used' and r['records'][0]['status'] == 'sent' and not TOLD, r)
 ck('用掉的 → 已使用 + 日期', chip('mine') == {'state': 'used', 'text': '已使用 2026-12-24'}, chip('mine'))
 fresh_lgt()
@@ -835,11 +835,11 @@ fresh_lgt()
 say('b1 1 20:00')
 store.at_all_set('mine', new_since=ts('2026-12-24 12:00'))
 r = panel(webapi._get_at_all)
-ck('新游戏等重启 → 两页都写明, 约好的不混进来', chip('mine') == {'state': 'waiting', 'text': '等 LGTBot 重启后可用'} and r['waiting'] == ['mine'], r['waiting'])
+ck('新游戏等重启 → 两页都写明, 约好的不混进来', chip('mine') == {'state': 'waiting', 'text': '待 LGTBot 重启后可用'} and r['waiting'] == ['mine'], r['waiting'])
 ck('  可以提前放开', reset('mine')['waiting'] == [] and chip('mine')['state'] == '' and not TOLD)
 say('mine 1 21:30')
 lgt.errors['cancel'] = lgt.errors['list'] = 'network'
-ck('LGTBot 连不上 → 取消报错且账不动', '连不上' in reset('mine')['error'] and store.at_all_get('mine')['state'] == 'booked')
+ck('LGTBot 连不上 → 取消报错且账不动', '无法连接' in reset('mine')['error'] and store.at_all_get('mine')['state'] == 'booked')
 
 def set_used(name, used, user='u1'):
     """权限弹窗里点了移除 / 加回, 再点保存。"""
@@ -852,7 +852,7 @@ r = set_used('mine', True)
 ck('移除权限 → 就是已使用, 没有日期, 不打扰群里', r['success'] and chip('mine') == {'state': 'used', 'text': '已使用'}
    and not TOLD and not lgt.calls, (r, chip('mine')))
 ck('  没动过这一项的保存不影响它', panel(webapi._save_perm, {'folder': 'mine', 'user_id': 'u1'})['success'] and chip('mine')['state'] == 'used')
-ck('  约不了, 也说不出哪天用的', all('的 @全体 已经用过了' in say(f'mine{x}') for x in ('', ' 1 20:00')) and not lgt.pending, say('mine'))
+ck('  约不了, 也说不出哪天用的', all('的 @全体 已使用, 每个游戏' in say(f'mine{x}') for x in ('', ' 1 20:00')) and not lgt.pending, say('mine'))
 ck('  没真的发过 → 不占那天的名额', '12-24 周四 20:00' in say('b1 1 20:00'))
 ck('  发送记录里没有它', [x['folder'] for x in panel(webapi._get_at_all)['records']] == ['b1'])
 store.at_all_wait_restart('mine')
@@ -887,12 +887,12 @@ ck('没改过 → 列出默认的四个, 带编辑框里的写法与预览', tpl
    and '示例棋' in r['templates'][0]['preview']['content'] and r['templates'][0]['scope'] == 'new', r['templates'][0])
 ck('  打开页面不落盘', not os.path.exists(store.TEMPLATES_FILE))
 ck('  参数与范围的说明也由后端给', [p['key'] for p in r['params']] == ['game', 'desc', 'author', 'folder', 'user_id']
-   and r['scopes'] == {'all': '全部游戏', 'new': '仅新游戏', 'old': '仅老游戏'}, (r['params'], r['scopes']))
+   and r['scopes'] == {'all': '全部游戏', 'new': '仅新游戏', 'old': '仅已有游戏'}, (r['params'], r['scopes']))
 r = panel(webapi._preview_template, {'scope': 'all', 'content': '{desc}<@{user_id}>', 'buttons': B1})
 ck('边写边预览', r['success'] and r['preview'] == {'content': '在棋盘上轮流落子，先连通两侧的人获胜<@OPENID>',
-   'buttons': [[{'text': '玩', 'data': '/新游戏 示例棋', 'kind': '填进输入框'}]]}, r)
+   'buttons': [[{'text': '玩', 'data': '/新游戏 示例棋', 'kind': '填入输入框'}]]}, r)
 r = panel(webapi._preview_template, {'scope': 'all', 'content': '{x}', 'buttons': ''})
-ck('  写错了 → 说哪里错', not r['success'] and '没有 {x}' in r['error'] and not os.path.exists(store.TEMPLATES_FILE), r)
+ck('  写错了 → 说哪里错', not r['success'] and '参数 {x} 不存在' in r['error'] and not os.path.exists(store.TEMPLATES_FILE), r)
 ck('新增 → 排在最后', save('', '  周末  特供 ')['success'] and tpl_names() == [*templates.DEFAULTS, '周末 特供'], tpl_names())
 out = say('mine')
 ck('  用户马上看得到, 按钮不一样就各写各的', '4. 周末 特供\n> 玩《示例棋》\n按钮: 「玩」' in out
@@ -904,19 +904,19 @@ ck('改内容 → 编号不变', save('招募开局', '招募开局', content='�
 ck('改名 → 还在原来的位置', save('招募开局', '开一局', content='改过的')['success'] and tpl_names()[2] == '开一局', tpl_names())
 ck('限定给新游戏 → 老游戏看不到', save('开一局', '开一局', scope='new')['success'] and '开一局' not in texts('mine')
    and '开一局' in texts('young'), texts('young'))
-for body, want in ((('', '征集反馈'), '已经有同名'), (('开一局', '征集反馈'), '已经有同名'), (('没有的', '新名'), '已经不在了'),
-                   (('', ''), '模板名要填'), (('', '很' * 21), '模板名要填')):
+for body, want in ((('', '征集反馈'), '已存在同名'), (('开一局', '征集反馈'), '已存在同名'), (('没有的', '新名'), '已不存在'),
+                   (('', ''), '模板名不能为空'), (('', '很' * 21), '模板名不能为空')):
     before = tpl_names()
     r = save(*body)
     ck(f'{body} → {want}', not r['success'] and want in r['error'] and tpl_names() == before, r['error'])
-ck('写错的存不进去', '没有 {x}' in save('开一局', '开一局', content='{x}')['error'])
+ck('写错的存不进去', '参数 {x} 不存在' in save('开一局', '开一局', content='{x}')['error'])
 ck('删除', panel(webapi._delete_template, {'name': '开一局'})['success'] and '开一局' not in tpl_names())
-ck('  再删一次 → 说已经不在了', '已经不在了' in panel(webapi._delete_template, {'name': '开一局'})['error'])
+ck('  再删一次 → 说已经不在了', '已不存在' in panel(webapi._delete_template, {'name': '开一局'})['error'])
 ck('  约好的那条不受影响', '玩《示例棋》' in lgt.pending[0]['content'] and store.at_all_get('mine')['state'] == 'booked')
 for n in tpl_names():
     panel(webapi._delete_template, {'name': n})
-ck('全删光 → 默认的不会自己回来, 用户约不了', tpl_names() == [] and '还没有这个游戏能用的模板' in say('b1')
-   and '还没有这个游戏能用的模板' in say('b1 1 20:00') and len(lgt.pending) == 1)
+ck('全删光 → 默认的不会自己回来, 用户约不了', tpl_names() == [] and '暂无该游戏可用的模板' in say('b1')
+   and '暂无该游戏可用的模板' in say('b1 1 20:00') and len(lgt.pending) == 1)
 os.remove(store.TEMPLATES_FILE)
 panel(webapi._delete_template, {'name': '游戏推荐'})        # 从默认的里面删, 不能把默认的那份改掉
 os.remove(store.TEMPLATES_FILE)

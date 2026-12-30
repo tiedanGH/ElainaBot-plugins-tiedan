@@ -165,10 +165,10 @@ def build_review(record: dict, result: dict) -> str:
     ]
 
     body = _sec('提交信息', _kv(rows)) + _findings_table(findings) + _sec(
-        '接下来怎么办',
-        _tip('按上表逐条修改后重新上传即可。注意<b>内容必须实际改动</b> —— '
-             '与上次字节完全相同的压缩包会被查重直接拒收。'
-             '若认为是误判, 请联系管理员人工复核。'))
+        '后续处理',
+        _tip('请按上表逐条修改后重新上传。注意<b>内容必须有实际改动</b> —— '
+             '与上次完全相同的压缩包会被查重拒收。'
+             '如认为属于误判, 请联系管理员人工复核。'))
 
     return _render(
         title='审核未通过' + (' (疑似违规, 待人工复核)' if suspect_only else ''),
@@ -214,12 +214,12 @@ def build_compile(record: dict, result: dict) -> str:
     body = _sec('编译信息', _kv(rows))
     if outside:
         # 读到的是哪个文件、日志里印了什么都不能写: 这页在公网上
-        body += _sec('接下来怎么办', _tip(
-            '代码在编译时读取了游戏和引擎以外的文件，这是不允许的。请检查 <code>#include</code>（包括用宏拼出来的）'
-            '和 <code>BOOST_USER_CONFIG</code> 这类宏，只引用游戏自己的和引擎里的文件，再重新 <code>/upload</code> 上传。'))
+        body += _sec('后续处理', _tip(
+            '代码在编译时读取了游戏和引擎以外的文件，这是不允许的。请检查 <code>#include</code>（包括由宏拼接而成的）'
+            '和 <code>BOOST_USER_CONFIG</code> 等宏，仅引用游戏自身与引擎内的文件，修改后重新 <code>/upload</code> 上传。'))
     else:
         body += _sec('编译日志', _pre(review.mask_addr(result['log_tail'])))
-        body += _sec('接下来怎么办', _tip('请按上面的编译日志修改源码，再重新 <code>/upload</code> 上传。'))
+        body += _sec('后续处理', _tip('请根据上方编译日志修改源码，再重新 <code>/upload</code> 上传。'))
     return _render(title='编译测试未通过', badge='编译测试', cls='', rid=record.get('id', ''), body=body,
                    sub=f'{game} · ' + ('读取了外部文件' if outside else '编译失败'))
 

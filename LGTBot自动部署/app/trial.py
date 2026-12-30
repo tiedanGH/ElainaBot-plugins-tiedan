@@ -36,11 +36,11 @@ _SAMPLE_LINES, _LINE_CHARS = (300, 60), 500     # 一局的文字记录留头尾
 
 # 查词只是提示, 命中了要看上下文和图
 _WORDS = tuple((kind, re.compile(rx, re.I)) for kind, rx in (
-    ('扑克、麻将的花色符号', '[♠-♧🂠-🃿🀀-🀯🎴]'),
-    ('扑克、麻将的字样', '扑克|黑桃|红桃|红心|方块|方片|梅花|草花|大小王|大王|小王(?!子)|同花|纸牌|(?<![a-z])(?:joker|poker|blackjack|spades?)(?![a-z])'
+    ('扑克、麻将花色符号', '[♠-♧🂠-🃿🀀-🀯🎴]'),
+    ('扑克、麻将用语', '扑克|黑桃|红桃|红心|方块|方片|梅花|草花|大小王|大王|小王(?!子)|同花|纸牌|(?<![a-z])(?:joker|poker|blackjack|spades?)(?![a-z])'
                  '|麻将|万子|筒子|条子|索子|饼子|东风|南风|西风|北风|红中|發|白板|和牌|胡牌|立直|役满|自摸|听牌|放铳|21点'),
-    ('像花色的符号', '[❤♡◆◇🔶🔷🔸🔹🖤🍀☘]'),
-    ('没有花色的棋牌用语', '癞子|牌型|顺子|[三四]条(?![路线对修边管不])|葫芦|对子|爆牌|停牌|开牌|底牌|截胡|牛牛|斗牛|组合龙|清一色|七对|放炮|点炮'),
+    ('类似花色的符号', '[❤♡◆◇🔶🔷🔸🔹🖤🍀☘]'),
+    ('其他棋牌用语', '癞子|牌型|顺子|[三四]条(?![路线对修边管不])|葫芦|对子|爆牌|停牌|开牌|底牌|截胡|牛牛|斗牛|组合龙|清一色|七对|放炮|点炮'),
     ('赌博、竞猜、抽奖', '赌|一掷|下注|押注|投注|注码|筹码|chips?(?![a-z])|庄家|赔率|彩票|中奖|抽奖|奖池|博彩|竞猜|上分|下分|梭哈|加码|轮盘|摇奖|老虎机'
                 '|抽卡|保底|倍率|跟注|加注|底池|全押|all.?in(?![a-z])|荷官|竞拍|拍卖|竞价|出价|投资|🎰|🎲|💰|💵|🤑'),
     ('色情低俗', '114514|1919810|有1吗|牛了|撒币|魅魔|饥渴|色情|裸|性感|调教|处女|屌|操你|草你|妈的|他妈|傻逼|傻b|baka|爽'),
@@ -83,13 +83,13 @@ def _jobs() -> list:
     """[(目录名, 说法, 最多几秒, 驱动参数)]。时间不够时后面的不跑, 所以要紧的排前面; 人数不合适的马上就结束。"""
     rows = [('info', '说明', 15, 'info'), ('variants', '各种模式', 25, 'variants --seconds 20 --seed 7000')]
     rows += [(f'computer-{n}', f'{n} 个电脑对局', 8, f'computer --players {n} --repeat 4 --seconds 3') for n in (2, 3, 4, 1, 5, 7, 10)]
-    rows += [(f'mixed-{n}', f'1 个真人加电脑, 共 {n} 人', 9, f'random --users 1 --players {n} --repeat 3 --seconds 3 --seed {n + 60}') for n in (2, 4)]
+    rows += [(f'mixed-{n}', f'1 名真人与电脑, 共 {n} 人', 9, f'random --users 1 --players {n} --repeat 3 --seconds 3 --seed {n + 60}') for n in (2, 4)]
     rows += [(f'random-{n}', f'{n} 人对局', 9, f'random --users {n} --repeat 6 --seconds 3 --seed {n * 100}') for n in (2, 3, 4, 1, 5, 6, 9)]
     rows += [('single', '单机', 9, 'random --users 1 --init 单机 --repeat 3 --seconds 3 --seed 51'),
-             ('single-computer', '单机 (全是电脑)', 8, 'computer --init 单机 --repeat 4 --seconds 3')]
-    rows += [(f'probe-{n}', f'{n} 人对局, 穿插回显探针', 11, f'random --users {n} --repeat 40 --seconds 5 --seed {n * 100 + 7} --probe') for n in (2, 3, 1, 5, 8)]
-    rows += [('options', '配置里填探针', 23, 'options --seconds 17 --seed 900')]
-    rows += [(f'leave-{n}', f'{n} 人对局, 中途有人退出', 9, f'random --users {n} --repeat 12 --seconds 3 --seed {n * 100 + 31} --leave') for n in (2, 3, 6)]
+             ('single-computer', '单机 (均为电脑)', 8, 'computer --init 单机 --repeat 4 --seconds 3')]
+    rows += [(f'probe-{n}', f'{n} 人对局, 含回显探针', 11, f'random --users {n} --repeat 40 --seconds 5 --seed {n * 100 + 7} --probe') for n in (2, 3, 1, 5, 8)]
+    rows += [('options', '配置中填入探针', 23, 'options --seconds 17 --seed 900')]
+    rows += [(f'leave-{n}', f'{n} 人对局, 中途有玩家退出', 9, f'random --users {n} --repeat 12 --seconds 3 --seed {n * 100 + 31} --leave') for n in (2, 3, 6)]
     return rows
 
 
@@ -108,7 +108,7 @@ async def run(out: str, files: dict, game: str, engine: str) -> dict:
         try:
             why = await box.check([engine, *_HIDDEN])
             if why:
-                return {'status': 'skipped', 'why': f'隔离没生效: {why}'}
+                return {'status': 'skipped', 'why': f'隔离未生效: {why}'}
             await _build_driver(box, engine)
             await asyncio.to_thread(_lay_out, box.files, os.path.join(out, 'lib'), files)
             jobs = _jobs()
@@ -116,13 +116,13 @@ async def run(out: str, files: dict, game: str, engine: str) -> dict:
             got = await box.run(_RUN, 150)
             result, pages = await asyncio.to_thread(_digest, got, jobs)
             if not _renderer(engine):
-                result['notes'].append('引擎旁边没找到出图程序 markdown2image, 所以没有图')
+                result['notes'].append('未找到引擎的出图程序 markdown2image, 因此没有图片')
             images = await _render(box, engine, [(html, shot['width']) for shot, html in zip(result['shots'], pages)])
         finally:
             await asyncio.to_thread(box.close)
         await asyncio.to_thread(_save, out, result, images)
     except (jail.JailError, OSError, ValueError) as e:      # ValueError: 交回来的记录被动过手脚, 该是数字的不是数字
-        log.warning(f'{game} 没试跑成: {e}')
+        log.warning(f'{game} 试跑未完成: {e}')
         return {'status': 'error', 'why': str(e)[:1500]}
     return {'status': 'done', 'why': '', 'elapsed_sec': round(time.monotonic() - started, 1),
             **{k: result[k] for k in ('bad', 'played', 'finished')}}
@@ -149,12 +149,12 @@ async def probe(engine: str) -> list:
         box = await asyncio.to_thread(jail.Jail)
         try:
             why = await box.check([engine, *_HIDDEN])
-            out.append([not why, f'隔离没生效: {why}' if why else '隔离生效: 断网、不是 root、看不到机器人的文件'])
+            out.append([not why, f'隔离未生效: {why}' if why else '隔离已生效: 网络已断开、以非 root 身份运行、无法访问机器人的文件'])
             if not why:
                 await _build_driver(box, engine)
-                out.append([True, '试跑驱动编得过'])
-                images = await _render(box, engine, [('<h2>试一下</h2>', 300)])
-                out.append([bool(images), '出图正常' if images else '出不了图: ' + ('markdown2image 没画出来' if _renderer(engine) else '引擎旁边没找到 markdown2image')])
+                out.append([True, '试跑驱动编译通过'])
+                images = await _render(box, engine, [('<h2>出图测试</h2>', 300)])
+                out.append([bool(images), '出图正常' if images else '出图失败: ' + ('markdown2image 未能渲染图片' if _renderer(engine) else '未找到引擎的 markdown2image')])
         finally:
             await asyncio.to_thread(box.close)
     except (jail.JailError, OSError) as e:
@@ -167,7 +167,7 @@ async def _build_driver(box: jail.Jail, engine: str):
                                  os.path.join(_SRC, 'driver.cc'), '-o', os.path.join(box.files, 'driver'), '-ldl')
     if rc != 0:
         errors = [x for x in text.splitlines() if 'error' in x] or text.splitlines()[-3:]
-        raise jail.JailError('试跑驱动编不过, 多半是引擎换了接口: ' + '\n'.join(errors[:3]))
+        raise jail.JailError('试跑驱动编译失败, 可能是引擎接口已变更: ' + '\n'.join(errors[:3]))
 
 
 def _lay_out(root: str, lib: str, files: dict):
@@ -250,8 +250,8 @@ _TAG_RE = re.compile(r'<[A-Za-z/!][^>]*>?')
 _REF_RE = re.compile(r'(?:src=|url\()[\'"\\]*([^\'")>]{1,300})')
 _DIGITS_RE = re.compile(r'\d+')
 _WEIGHT = {'图': 2.0, '字': 1.0, '标签': 0.35}
-_WHO = {'群': '群里', '回群': '群里回复', '私': '私信'}
-_PROBLEM = {'load': '游戏加载不了', 'crash': '崩溃', 'loop': '死循环'}
+_WHO = {'群': '群聊', '回群': '群聊回复', '私': '私信'}
+_PROBLEM = {'load': '游戏无法加载', 'crash': '崩溃', 'loop': '死循环'}
 
 
 def _digest(got: dict, jobs: list) -> tuple[dict, list]:
@@ -264,7 +264,7 @@ def _digest(got: dict, jobs: list) -> tuple[dict, list]:
     codes = dict(x.split('\t', 1) for x in text.get('exit.tsv', '').splitlines() if '\t' in x)
     label = {name: what for name, what, *_ in jobs}
     if codes.get('info', '') in ('', '126', '127') or 'info/events.tsv' not in text:
-        raise jail.JailError(f'驱动没跑起来 (退出码 {codes.get("info") or "没有"})')
+        raise jail.JailError(f'试跑驱动未能启动 (退出码 {codes.get("info") or "无"})')
     events = {name: [x.split('\t') for x in text.get(f'{name}/events.tsv', '').splitlines()] for name in label}
 
     def rows(kind, size):
@@ -286,15 +286,15 @@ def _digest(got: dict, jobs: list) -> tuple[dict, list]:
     told = {name for name, *_ in rows('problem', 2)}
     died = [name for name, rc in codes.items() if name in label and name not in told and rc.isdigit() and int(rc) > 128 and rc != '137']
     if died:
-        result['problems'].append('崩溃: 没留下原因就没了 (多半是递归太深), ' + _some([label[n] for n in died]))
+        result['problems'].append('崩溃: 进程异常退出且未留下原因 (可能是递归过深), 涉及: ' + _some([label[n] for n in died]))
         result['bad'].append('崩溃')
     slow = [label[n] for n, rc in codes.items() if n in label and rc in ('124', '137')]
     if slow:
-        result['problems'].append('到时间了还停不下来 (或者内存超了), 被强制结束: ' + _some(slow))
-        result['bad'].append('卡住')
-    if not result['finished'] and '游戏加载不了' not in result['bad']:
-        result['problems'].append('一局都没打完, 界面多半没看全')
-        result['bad'].append('没打完')
+        result['problems'].append('超时仍未停止 (或内存超限), 已强制结束: ' + _some(slow))
+        result['bad'].append('运行超限')
+    if not result['finished'] and _PROBLEM['load'] not in result['bad']:
+        result['problems'].append('未能完成任何一局, 界面可能覆盖不全')
+        result['bad'].append('对局未完成')
     result['echo'] = _echo(rows('echo', 4), label)
     if result['echo']:
         result['bad'].append('回显')
@@ -302,13 +302,13 @@ def _digest(got: dict, jobs: list) -> tuple[dict, list]:
 
     burst = max(((int(t[3]), t[4], label[t[0]]) for t in totals if 'computer' not in t[0]), default=(0, '', ''))
     if burst[0] > _BURST:
-        result['notes'].append(f'真人做一个动作, 最多连发 {burst[0]} 条群消息 (「{burst[1]}」, {burst[2]})。官方机器人的被动回复有次数限制, 后面的可能发不出去')
+        result['notes'].append(f'玩家单次操作最多触发 {burst[0]} 条群消息 (「{burst[1]}」, {burst[2]})。官方机器人的被动回复有次数限制, 超出部分可能无法发出')
     late = [label[n] for n, rc in codes.items() if n in label and rc == 'late']
     if late:
-        result['notes'].append('时间不够, 这几种没跑: ' + _some(late))
+        result['notes'].append('时间不足, 以下各项未运行: ' + _some(late))
     for _, tried, total in rows('variants', 2):
         if tried != total:
-            result['notes'].append(f'预设和配置有 {total} 种, 只来得及试前 {tried} 种')
+            result['notes'].append(f'预设与配置共 {total} 种, 受时间限制仅试跑前 {tried} 种')
 
     result['words'] = _words(text)
     result['sample'] = _sample(text, list(label))
@@ -352,11 +352,11 @@ def _sample(text: dict, names: list) -> str:
             if name.split('-')[0] != prefix:
                 continue
             for part in re.split(r'(?m)^(?=== 开局)', text.get(f'{name}/log.txt', '')):
-                if '\n== 打到终局' in part:
+                if '\n== 对局结束' in part:
                     lines = [x[:_LINE_CHARS] for x in part.strip().split('\n')]
                     head, tail = _SAMPLE_LINES
                     skipped = len(lines) - head - tail
-                    return '\n'.join([*lines[:head], f'…（中间略过 {skipped} 行）…', *lines[-tail:]] if skipped > 0 else lines)
+                    return '\n'.join([*lines[:head], f'…（中间省略 {skipped} 行）…', *lines[-tail:]] if skipped > 0 else lines)
     return ''
 
 

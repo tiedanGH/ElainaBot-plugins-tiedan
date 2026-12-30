@@ -160,7 +160,7 @@ asyncio.run(flow._run(Ev(), config.all_config(), {'filename': 'angry.zip', 'url'
                       config.upload_target(), '', False))
 rec = store.list_records(1)[0]
 ck('记录 stage=script', rec['stage'] == 'script' and 'generate_assets.py' in rec['error'], rec)
-ck('群里说清楚是 .py, 并给出处理办法', any('压缩包含 .py 文件' in m and '删掉这些 .py' in m
+ck('群里说清楚是 .py, 并给出处理办法', any('压缩包含 .py 文件' in m and '删除这些 .py' in m
                                          for m in sent), sent)
 ck('  不 @ 开发者', not any('<@DEV>' in m for m in sent), sent)
 ck('data/ 下一个 .py 都没有 (原件留档是 .zip, 解压前就拦下)', py_under(store.DATA_DIR) == [],
